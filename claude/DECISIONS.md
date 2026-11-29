@@ -303,3 +303,7 @@ Owner: "make the app have its own .cpp for tts and chat. use gemma 4-4b or somet
 - **One public repository for code and installers: `filipesilva0/PhysioPulse-App`** (owner first chose private code + public downloads, then: "nevermind, one public"). Consequence: nothing secret may be committed (`publish.ps1` checks).
 - **Claude chooses the version** (semantic versioning, RELEASING.md table) and releases at the end of every app change unless the owner says otherwise.
 - Still no Apple/Windows code-signing purchase (10 Nov decision stands): the Mac app is ad-hoc signed.
+
+## 29 Nov 2026 — new look: Foco
+- Owner rejected the 23 Nov teal redesign ("i hate the look and feel"), then every round-1 mock-up except the native one, then picked round 2 option 3, *Foco* ("i like the main page of 3"), and asked to apply it following the Apple HIG closely.
+- So: a leading sidebar with the pages (and each page's sections under it), a plain toolbar, green as the only accent, one centred column on Hoje with one raised "next patient" card, a new **A tratar** page. Pills in the title bar and the bento Today are gone. Details: DESIGN.md › Foco.

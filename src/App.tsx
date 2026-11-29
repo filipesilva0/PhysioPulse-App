@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Contact, Lock, Menu as MenuIcon, Search, Settings as Gear, Sparkles, Sun, Users, Wallet } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Contact, ListChecks, Lock, Menu as MenuIcon, PanelLeft, Search, Settings as Gear, Sparkles, Sun, Users, Wallet } from "lucide-react";
 import { Ctx, useApp, type AppCtx, type ConfirmOpts, type CtxItem, type Lang, type Page, type Role } from "./lib/ctx";
 import { call, isMac, isTauri, ks, onNativeMenu } from "./lib/platform";
 import { api, SIGNED_OUT, setPreviewRole, type Me } from "./lib/api";
@@ -10,7 +10,8 @@ import { useApi, hm, range, addDays, NOTE_TEMPLATES, type Appointment, type Pati
 import { isRecording, stopRecording } from "./lib/recorder";
 import { RecordSheet, RecordingPill } from "./components/Recording";
 import { HoldButton, Mark, Sheet } from "./components/ui";
-import { AssistSlot } from "./components/Layout";
+import { AssistSlot, SectionsSlot } from "./components/Layout";
+import { useAttention } from "./lib/attention";
 import { Assistant } from "./components/Assistant";
 import { NewAppointment, NewPatient, RecordPayment, SellPlan } from "./components/Sheets";
 import { ComplaintsLog, DeleteDay } from "./components/ClinicSheets";
@@ -20,6 +21,7 @@ import { ExpenseSheet } from "./components/MoneySheets";
 import { FIN_SECTION } from "./pages/Finance";
 import Login from "./pages/Login";
 import Today from "./pages/Today";
+import Todo from "./pages/Todo";
 import Schedule, { openAppointment } from "./pages/Schedule";
 import Patients from "./pages/Patients";
 import Finance from "./pages/Finance";
@@ -30,6 +32,7 @@ import { checkForUpdate, startUpdateChecks } from "./lib/updates";
 const ALL_PAGES: { id: Page; icon: ReactNode; pt: string; en: string; owner?: boolean }[] = [
   { id: "today", icon: <Sun />, pt: "Hoje", en: "Today" },
   { id: "schedule", icon: <CalendarDays />, pt: "Agenda", en: "Schedule" },
+  { id: "todo", icon: <ListChecks />, pt: "A tratar", en: "To Do" },
   { id: "patients", icon: <Users />, pt: "Utentes", en: "Patients" },
   { id: "finance", icon: <Wallet />, pt: "Finanças", en: "Finance", owner: true },
   { id: "team", icon: <Contact />, pt: "Equipa", en: "Team", owner: true },
@@ -60,7 +63,7 @@ function WinCaption() {
 
 /** The window itself (minimise, maximise, full screen) — the desktop shell does it (`window_action` in src-tauri/src/lib.rs). */
 const windowAction = (action: "minimize" | "toggle_maximize" | "toggle_fullscreen" | "close") => { if (isTauri) call("window_action", { action }).catch(() => {}); };
-const ALL: Page[] = ["today", "schedule", "patients", "finance", "team", "settings"];
+const ALL: Page[] = ["today", "schedule", "todo", "patients", "finance", "team", "settings"];
 // "settings" is reserved in some hosts' URLs, so the address uses "config" for that page.
 const toHash = (p: Page) => (p === "settings" ? "config" : p);
 const fromHash = (h: string): Page | null => { const p = (h === "config" ? "settings" : h) as Page; return ALL.includes(p) ? p : null; };
@@ -92,6 +95,10 @@ export default function App() {
   const kbOpen = useRef(false);
   const [assist, setAssist] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  /** The sidebar (Foco, 29 Nov 2026): View › Hide Sidebar, ⌃⌘S or the toolbar button hide it (HIG: let people hide it). */
+  const [sideHidden, setSideHidden] = useState<boolean>(() => !!saved.sideHidden);
+  /** Where a page's own sections go: under its row in the sidebar (Layout portals them here). */
+  const [secEl, setSecEl] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   /** The open submenu of the one Menu button (23 Nov 2026: File, Edit, View… folded into one button). */
   const [sub, setSub] = useState<string | null>(null);
@@ -154,7 +161,7 @@ export default function App() {
   const PAGES = pagesFor(role);
   // A page this role can't use (an old #finance link, or the role changed): go to Today instead.
   useEffect(() => { if (page !== "settings" && !PAGES.some((p) => p.id === page)) apply({ page: "today", pid: "" }); }, [role, page]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { try { localStorage.setItem("physiopulse-ui", JSON.stringify({ patientId })); } catch { /* storage unavailable */ } }, [patientId]);
+  useEffect(() => { try { localStorage.setItem("physiopulse-ui", JSON.stringify({ patientId, sideHidden })); } catch { /* storage unavailable */ } }, [patientId, sideHidden]);
 
   const toast = useCallback((text?: string, undo?: () => void, label?: string) => {
     undoRef.current = undo ?? null;
@@ -183,6 +190,7 @@ export default function App() {
       ["", L("Registar pagamento", "Record payment"), ks("⇧⌘P", "Ctrl+Shift+P")], ["", L("Procurar", "Find"), ks("⌘F", "Ctrl+F")],
       ["", L("Desfazer", "Undo"), ks("⌘Z", "Ctrl+Z")], ["", L("Definições", "Settings"), ks("⌘,", "Ctrl+,")], ["", L("Bloquear", "Lock"), ks("⌃⌘Q", "Ctrl+L")],
       ["h", L("Ver", "View"), ""],
+      ["", L("Barra lateral", "Sidebar"), ks("⌃⌘S", "Ctrl+Alt+S")],
       ["", L("Assistente", "Assistant"), ks("⌥⌘A", "Ctrl+Alt+A")],
       ["h", L("Ir", "Go"), ""],
       ["", L("Anterior", "Back"), ks("⌘[", "Alt+←")], ["", L("Seguinte", "Forward"), ks("⌘]", "Alt+→")],
@@ -253,6 +261,7 @@ export default function App() {
       case "find": return setFind(true);
       case "back": return goBack();
       case "forward": return goForward();
+      case "toggle_sidebar": return setSideHidden((h) => !h);
       case "toggle_assistant": return canAssist ? setAssist((a) => !a) : undefined;
       case "settings": return go("settings");
       case "lock": return isRecording()
@@ -339,6 +348,7 @@ export default function App() {
       if (isMac ? e.metaKey && !e.altKey && e.key === "[" : e.altKey && e.key === "ArrowLeft") { e.preventDefault(); return run("back"); }
       if (isMac ? e.metaKey && !e.altKey && e.key === "]" : e.altKey && e.key === "ArrowRight") { e.preventDefault(); return run("forward"); }
       if (isMac ? e.metaKey && e.altKey && e.code === "KeyA" : e.ctrlKey && e.altKey && k === "a") { e.preventDefault(); return run("toggle_assistant"); }
+      if (isMac ? e.metaKey && e.ctrlKey && k === "s" : e.ctrlKey && e.altKey && k === "s") { e.preventDefault(); return run("toggle_sidebar"); }
       if (isMac ? e.metaKey && e.ctrlKey && k === "q" : e.ctrlKey && k === "l") { e.preventDefault(); return run("lock"); }
       if (!isMac && e.key === "F11") { e.preventDefault(); return run("fullscreen"); }
       if (!mod || e.altKey) return;
@@ -453,6 +463,7 @@ export default function App() {
       { id: "find", label: L("Procurar…", "Find…"), key: ks("⌘F", "Ctrl+F") },
     ] },
     view: { label: L("Ver", "View"), items: [
+      { id: "toggle_sidebar", label: sideHidden ? L("Mostrar barra lateral", "Show Sidebar") : L("Ocultar barra lateral", "Hide Sidebar"), key: ks("⌃⌘S", "Ctrl+Alt+S") },
       ...(canAssist ? [{ id: "toggle_assistant", label: assist ? L("Ocultar assistente", "Hide Assistant") : L("Mostrar assistente", "Show Assistant"), key: ks("⌥⌘A", "Ctrl+Alt+A") }] : []),
       ...(isTauri ? ["-" as const, { id: "fullscreen", label: L("Ecrã completo", "Full Screen"), key: ks("⌃⌘F", "F11") }] : []),
     ] },
@@ -497,17 +508,31 @@ export default function App() {
   return (
     <Ctx.Provider value={ctx}>
       <div className="wall" aria-hidden="true" />
-      <div className={`app ${cls}`} data-page={page}>
-        {/* One bar (owner, 12–13 Nov 2026): profile · Settings · assistant and Back/Forward on the leading side, the pages as
-            pills in the middle, the menus beside the window buttons on the trailing side. No logo, no sidebar toggle. */}
-        <header className="titlebar" data-tauri-drag-region>
-          <div className="tb-lead" data-tauri-drag-region>
-            <div className="avbtn-wrap" style={{ position: "relative" }} data-menu-root>
-              <button className={`avbtn ${page === "settings" ? "on" : ""}`} aria-haspopup="menu" aria-expanded={menu === "profile"} aria-label={me.name} title={me.name} onClick={() => setMenu(menu === "profile" ? null : "profile")}>
-                <span className="avatar">{meIni}</span>
+      <div className={`app ${cls} ${sideHidden ? "no-sidebar" : ""}`} data-page={page}>
+        {/* Foco (owner, 29 Nov 2026): a Mac sidebar for the pages, and a toolbar over the content. The sidebar holds
+            Find, the pages (with the current page's sections under it) and the profile at the bottom. */}
+        {!sideHidden && (
+          <aside className="sidebar" aria-label={L("Barra lateral", "Sidebar")}>
+            <div className="sb-top" data-tauri-drag-region />
+            <button className="sb-item" onClick={() => run("find")}><Search /><span className="ell">{L("Procurar", "Find")}</span><span className="sb-key">{ks("⌘F", "Ctrl+F")}</span></button>
+            <nav className="sb-nav" aria-label={L("Páginas", "Pages")}>
+              {PAGES.map((p, i) => (
+                <Fragment key={p.id}>
+                  {p.owner && !PAGES[i - 1]?.owner && <div className="sb-head">{L("Gestão", "Management")}</div>}
+                  <button className="sb-item" aria-current={page === p.id ? "page" : undefined} title={`${L(p.pt, p.en)} (${ks(`⌘${i + 1}`, `Ctrl+${i + 1}`)})`} onClick={() => go(p.id)}>
+                    {p.icon}<span className="ell">{L(p.pt, p.en)}</span>{p.id === "todo" && <TodoCount />}
+                  </button>
+                  {page === p.id && <div className="sb-sections" ref={setSecEl} />}
+                </Fragment>
+              ))}
+              {page === "settings" && <><div className="sb-head">{L("Definições", "Settings")}</div><div className="sb-sections" ref={setSecEl} /></>}
+            </nav>
+            <div className="sb-foot" data-menu-root>
+              <button className={`sb-item sb-me ${page === "settings" ? "on" : ""}`} aria-haspopup="menu" aria-expanded={menu === "profile"} onClick={() => setMenu(menu === "profile" ? null : "profile")}>
+                <span className="avatar">{meIni}</span><span className="ell">{me.name}</span>
               </button>
               {menu === "profile" && (
-                <div className="menu frosted" role="menu">
+                <div className="menu frosted up" role="menu">
                   <div className="mhead" style={{ color: "var(--text)", fontSize: "var(--fs-sub)" }}>{me.name}</div>
                   <div className="mhead" style={{ paddingTop: 0 }}>{me.email}</div>
                   {!isTauri && <>
@@ -530,22 +555,17 @@ export default function App() {
                 </div>
               )}
             </div>
-            {canAssist && <button className="iconbtn round ai" aria-pressed={assist} aria-haspopup="dialog" onClick={() => run("toggle_assistant")} title={L("Assistente", "Assistant")} aria-label={assist ? L("Fechar assistente", "Close Assistant") : L("Abrir assistente", "Open Assistant")}><Sparkles /></button>}
-            <span className="tb-sep" aria-hidden="true" />
+          </aside>
+        )}
+        <header className="titlebar" data-tauri-drag-region>
+          <div className="tb-lead" data-tauri-drag-region>
+            <button className="iconbtn" onClick={() => run("toggle_sidebar")} aria-pressed={!sideHidden} title={`${sideHidden ? L("Mostrar barra lateral", "Show Sidebar") : L("Ocultar barra lateral", "Hide Sidebar")} (${ks("⌃⌘S", "Ctrl+Alt+S")})`} aria-label={sideHidden ? L("Mostrar barra lateral", "Show Sidebar") : L("Ocultar barra lateral", "Hide Sidebar")}><PanelLeft /></button>
             <button className="iconbtn" disabled={!hist.current.back.length} onClick={goBack} title={L("Anterior", "Back")} aria-label={L("Anterior", "Back")}><ChevronLeft /></button>
             <button className="iconbtn" disabled={!hist.current.fwd.length} onClick={goForward} title={L("Seguinte", "Forward")} aria-label={L("Seguinte", "Forward")}><ChevronRight /></button>
             <RecordingPill />
           </div>
-
-          <nav className="pills" aria-label={L("Páginas", "Pages")}>
-            {PAGES.map((p, i) => (
-              <button key={p.id} className="pill" aria-label={L(p.pt, p.en)} title={`${L(p.pt, p.en)} (${ks(`⌘${i + 1}`, `Ctrl+${i + 1}`)})`} aria-current={page === p.id ? "page" : undefined} onClick={() => go(p.id)}>
-                <span className="pi" aria-hidden="true">{p.icon}</span><span className="pl">{L(p.pt, p.en)}</span>
-              </button>
-            ))}
-          </nav>
-
           <div className="tb-trail" data-tauri-drag-region>
+            {canAssist && <button className="iconbtn ai" aria-pressed={assist} aria-haspopup="dialog" onClick={() => run("toggle_assistant")} title={`${L("Assistente", "Assistant")} (${ks("⌥⌘A", "Ctrl+Alt+A")})`} aria-label={assist ? L("Fechar assistente", "Close Assistant") : L("Abrir assistente", "Open Assistant")}><Sparkles /></button>}
             {showMenus && (
               /* One Menu button instead of five words (23 Nov 2026): the words pushed the page names out of the bar on a
                  laptop. Same commands, same shortcuts; submenus open towards the window. */
@@ -569,14 +589,17 @@ export default function App() {
           </div>
         </header>
 
+        <SectionsSlot.Provider value={sideHidden ? null : secEl}>
         <AssistSlot.Provider value={null}>
           {page === "today" && <Today />}
           {page === "schedule" && <Schedule />}
+          {page === "todo" && <Todo />}
           {page === "patients" && <Patients />}
           {page === "finance" && <Finance />}
           {page === "team" && <Team />}
           {page === "settings" && <Settings />}
         </AssistSlot.Provider>
+        </SectionsSlot.Provider>
 
         {/* The assistant floats in front of everything (owner, 13 Nov 2026: "not a side panel, but a new panel in front"). */}
         {assist && canAssist && (
@@ -673,4 +696,11 @@ function SearchResults({ q, close, app }: { q: string; close: () => void; app: A
       ))}
     </div>
   );
+}
+
+/** The A tratar count in the sidebar (red when something is urgent). */
+function TodoCount() {
+  const { items } = useAttention();
+  if (!items.length) return null;
+  return <span className={`sb-count ${items.some((t) => t.group === "urgent") ? "hot" : ""}`}>{items.length}</span>;
 }

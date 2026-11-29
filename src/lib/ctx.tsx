@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export type Lang = "pt" | "en";
 export type Role = "owner" | "therapist" | "reception";
-export type Page = "today" | "schedule" | "patients" | "finance" | "team" | "settings";
+export type Page = "today" | "schedule" | "todo" | "patients" | "finance" | "team" | "settings";
 
 export type CtxItem = { label: string; icon?: ReactNode; fn: () => void; danger?: boolean; disabled?: boolean } | "-";
 

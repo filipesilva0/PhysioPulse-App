@@ -63,6 +63,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")
+        .item(&item(app, "toggle_sidebar", "Show/Hide Sidebar", Some(if cfg!(target_os = "macos") { "Ctrl+Cmd+S" } else { "Ctrl+Alt+S" }))?)
         .item(&item(app, "toggle_assistant", "Show/Hide Assistant", Some("Alt+CmdOrCtrl+A"))?)
         .separator()
         .fullscreen()
@@ -74,9 +75,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .separator()
         .item(&item(app, "go_today", "Today", Some("CmdOrCtrl+1"))?)
         .item(&item(app, "go_schedule", "Schedule", Some("CmdOrCtrl+2"))?)
-        .item(&item(app, "go_patients", "Patients", Some("CmdOrCtrl+3"))?)
-        .item(&item(app, "go_finance", "Finance", Some("CmdOrCtrl+4"))?)
-        .item(&item(app, "go_team", "Team", Some("CmdOrCtrl+5"))?)
+        .item(&item(app, "go_todo", "To Do", Some("CmdOrCtrl+3"))?)
+        .item(&item(app, "go_patients", "Patients", Some("CmdOrCtrl+4"))?)
+        .item(&item(app, "go_finance", "Finance", Some("CmdOrCtrl+5"))?)
+        .item(&item(app, "go_team", "Team", Some("CmdOrCtrl+6"))?)
         .build()?;
 
     let window = SubmenuBuilder::new(app, "Window")

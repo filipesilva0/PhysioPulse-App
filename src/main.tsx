@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import PhoneApp from "./phone/PhoneApp";
 import "./styles/app.css";
+import "./styles/foco.css";
 import { applyTheme, getTheme } from "./lib/theme";
 import { isPhone } from "./lib/phone";
 

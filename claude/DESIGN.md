@@ -1,6 +1,21 @@
 # Design
 
-The owner requires **Apple Human Interface Guidelines** compliance on every UI change and the look below (12–13 Nov 2026 overhaul; it replaced the Lotus frosted frame and the page colours).
+The owner requires **Apple Human Interface Guidelines** compliance on every UI change and the look below.
+
+## Foco (29 Nov 2026) — the current look; it replaces the rules further down where they differ
+Owner, after rejecting the 23 Nov teal redesign and two rounds of mock-ups (`/mnt/project-files/design-options/`): "i like the main page of 3" (round 2, *Foco*), then "podes aplicar. tem cuidado com todas as indicações da apple hig." Styles: `src/styles/foco.css`, loaded after `app.css` and scoped to the desktop (the phone app keeps its look).
+- **Sidebar on the leading side** (HIG sidebar; 252 px, inset with 14 px corners on `--side`): Procurar (⌘F), then the pages (Hoje, Agenda, A tratar, Utentes; owner-only pages under a "Gestão" heading), and the profile at the bottom (opens the profile menu upwards). A page's sections (Agenda, Finanças, Definições) show indented under its row: **two levels at most**. `Layout` portals them there through `SectionsSlot`; with the sidebar hidden they fall back to a sections column.
+- **The sidebar can be hidden:** toolbar button (leading), View › Show/Hide Sidebar, **⌃⌘S** (Windows Ctrl+Alt+S). Remembered between launches. In a browser under 760 px it hides.
+- **Toolbar** over the content: leading = sidebar toggle, Back/Forward, recording pill; trailing = assistant (and the Windows ≡ menus and caption buttons). No page title, no pills. On the Mac the traffic lights sit in the sidebar's top (46 px); with the sidebar hidden the toolbar leaves 84 px for them.
+- **New page "A tratar"** (`pages/Todo.tsx`, ⌘3): everything that needs someone, grouped Urgente › Pedidos e lembretes › Utentes › Clínica › Dinheiro, each row with an open circle and its action button. One source for Today, this page and the sidebar count: `useAttention()` in `lib/attention.tsx` (from /alerts and /reminders; the server decides what each role sees). The count turns red only when something is urgent.
+- **Page shortcuts:** ⌘1 Hoje, ⌘2 Agenda, ⌘3 A tratar, ⌘4 Utentes, ⌘5 Finanças, ⌘6 Equipa.
+- **Hoje** is one centred 760 px column (no bento, it scrolls): title with its icon, one grey line (date · sessions, done · classes · amount to collect), then **the one raised card** (next or current patient: time, name, when/with whom, Abrir ficha + Nota de evolução, and that patient's open items), then **Agenda** (rows: time, name, kind, therapist dot; later first, past ones greyed; ⋯ on hover; a line for tomorrow) and **A tratar** (first 6, "Ver os N").
+- **Section headings** are the body size, bold, in the accent, over a hairline (red for Urgente). The patient file's Resumo uses the same: one column, no tiles.
+- **Green is the only accent** (`--teal` now holds it: #1E7F4E light, #4FD18B dark; `--teal-text` #1A7346 for text in light mode). Red only for urgent things and for today's date (as in Calendar). Therapists keep their own colours.
+- **Surfaces:** white canvas (#1E1E1F dark); grouped content on quiet grey boxes (`--group`), no shadows; only the next-patient card, sheets, menus and the assistant are raised.
+- **Type:** the system font everywhere (Barlow is gone from the app), body 13 pt on the Mac, page titles bold. **Controls:** 30 px capsules on a quiet fill; green fill only for the one main action of a view.
+- **Known deviation:** Settings stays a page in the main window (the HIG prefers a separate Settings window); it opens with ⌘, from the app menu and its sections sit in the sidebar like the other pages.
+
 
 ## Overhaul step 2 (23 Nov 2026)
 - **Patient file opens on Resumo** (everyone; reception sees only appointments, prescriptions and consents): complaint, goals, regions and red flags (red band), the last two signed notes, next appointments, active prescriptions, each consent's state, latest test scores. Read-only; each card's button opens its tab. Built from the file the server already sent. Another page can open a file on a tab with `patientNav.tab` (`pages/Patients.tsx`).
