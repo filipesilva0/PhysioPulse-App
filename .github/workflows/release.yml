@@ -143,6 +143,22 @@ jobs:
 
       # Stable names, and a signature bound to this version (requireSignedVersion in tauri.conf.json: a
       # tampered latest.json can't offer an older, validly signed package under a newer number).
+      # The Mac app must start. Ad-hoc signed code has no Team ID, so macOS 27 only lets the hardened app load its
+      # AI library (Contents/Frameworks) with disable-library-validation (src-tauri/Entitlements.plist); without it
+      # v0.16.0 quit at launch on the owner's Mac. GitHub's Macs run an older macOS, so the entitlement is checked
+      # by name, then the app is started for 15 s.
+      - name: Launch check (Mac)
+        if: matrix.name == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(ls -d src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
+          codesign -d --entitlements - "$app" 2>/dev/null | tee ent.txt
+          grep -q 'com.apple.security.cs.disable-library-validation' ent.txt || { echo "::error::The Mac app is missing the disable-library-validation entitlement: it would quit at launch on macOS 27."; exit 1; }
+          "$app/Contents/MacOS/physiopulse" > launch.log 2>&1 &
+          pid=$!; sleep 15
+          if kill -0 $pid 2>/dev/null; then kill $pid; echo "Started and kept running for 15 s."; else cat launch.log; echo "::error::The Mac app quit at launch."; exit 1; fi
+
       - name: Collect and sign
         shell: bash
         env:

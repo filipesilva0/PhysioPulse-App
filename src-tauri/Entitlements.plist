@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- macOS hardened runtime: the microphone, for session recording (PhysioPulse plan, phase 2). -->
+<!-- macOS hardened runtime.
+     - audio-input: the microphone, for session recording (PhysioPulse plan, phase 2) and dictation.
+     - disable-library-validation: the app and its on-device AI library (Contents/Frameworks/libphysiopulse_ai.dylib)
+       are ad-hoc signed (no Apple Developer ID yet), so they have no Team ID. macOS 27 refuses to load such a library
+       into a hardened process ("mapping process and mapped file (non-platform) have different Team IDs") and the app
+       quit at launch (v0.16.0, owner's MacBook Air, 2 Dec 2026). Remove this once the app is signed with a Developer ID. -->
 <plist version="1.0">
 <dict>
   <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
 </dict>
 </plist>
