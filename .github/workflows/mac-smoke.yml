@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   smoke:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -17,6 +21,7 @@ jobs:
           codesign -dvv --entitlements - a/PhysioPulse.app 2>&1 || true
       - name: Launch as published
         run: |
+          sw_vers
           set +e
           a/PhysioPulse.app/Contents/MacOS/physiopulse > a.log 2>&1 &
           pid=$!; sleep 15
@@ -39,3 +44,15 @@ jobs:
           pid=$!; sleep 15
           if kill -0 $pid 2>/dev/null; then echo "ALIVE after 15 s"; kill $pid; else wait $pid; echo "EXITED code $?"; fi
           cat b.log
+      - name: Launch from /Applications with open, with saved settings
+        run: |
+          set +e
+          cp -R a/PhysioPulse.app /Applications/
+          d="$HOME/Library/Application Support/app.physiopulse"; mkdir -p "$d"
+          echo '{"server":"100.68.180.126:8095"}' > "$d/server.json"
+          echo '{"accounts":[{"email":"t@example.com","name":"T","server":"100.68.180.126:8095"}]}' > "$d/account.json"
+          open /Applications/PhysioPulse.app; sleep 20
+          pgrep -lf physiopulse && echo "ALIVE via open" || echo "DIED via open"
+          ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | tail -5
+          for f in ~/Library/Logs/DiagnosticReports/*hysio*; do head -c 6000 "$f"; done
+          pkill physiopulse
