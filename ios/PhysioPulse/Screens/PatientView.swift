@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A patient's file on the iPhone: contacts, what to know before the session (front-desk note, red flags,
 /// main complaint), plan, prescriptions and consents, latest test scores and notes. Write a progress note from
@@ -171,7 +172,7 @@ struct PatientView: View {
         return Section(L("Plano", "Plan")) {
             ForEach(f.plans ?? []) { p in
                 LabeledContent(p.name) {
-                    if p.kind == "pack", let r = p.remaining { Text(L("restam \(r)", "\(r) left")).foregroundStyle(r <= 2 ? .orange : .secondary) }
+                    if p.kind == "pack", let r = p.remaining { Text(L("restam \(r)", "\(r) left")).foregroundStyle(r <= 2 ? Color.orange : Color.secondary) }
                     else if let u = p.usedMonth { Text(L("\(u) este mês", "\(u) this month")) }
                 }
             }
@@ -187,7 +188,7 @@ struct PatientView: View {
         Section(L("Prescrições", "Prescriptions")) {
             ForEach(list) { x in
                 LabeledContent {
-                    Text(L("\(x.remaining) de \(x.sessionsTotal)", "\(x.remaining) of \(x.sessionsTotal)")).foregroundStyle(x.remaining <= 2 ? .orange : .secondary)
+                    Text(L("\(x.remaining) de \(x.sessionsTotal)", "\(x.remaining) of \(x.sessionsTotal)")).foregroundStyle(x.remaining <= 2 ? Color.orange : Color.secondary)
                 } label: {
                     Text(x.doctor.isEmpty ? L("Prescrição", "Prescription") : x.doctor)
                     Text([x.specialty, Dates.parse(x.validUntil).map { L("válida até \(Fmt.shortDate($0))", "valid until \(Fmt.shortDate($0))") }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -228,7 +229,9 @@ struct PatientView: View {
 
     @ViewBuilder
     private func tests(_ f: PatientFile) -> some View {
-        let latest = Dictionary(grouping: f.tests ?? [], by: \.testCode).compactMap { $0.value.max { $0.takenOn < $1.takenOn } }.sorted { $0.testCode < $1.testCode }
+        let latest = Dictionary(grouping: f.tests ?? [], by: \.testCode).values
+            .compactMap { group in group.max(by: { a, b in a.takenOn < b.takenOn }) }
+            .sorted { a, b in a.testCode < b.testCode }
         if !latest.isEmpty {
             Section(L("Testes (último resultado)", "Tests (Latest Score)")) {
                 ForEach(latest) { t in

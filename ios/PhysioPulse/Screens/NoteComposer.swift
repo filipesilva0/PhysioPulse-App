@@ -212,9 +212,11 @@ struct BlockEditor: View {
                         .tint(block.number == nil ? .gray : .accentColor)
                         .accessibilityLabel(block.label)
                     if block.number != nil {
-                        Button { block.number = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        Button { block.number = nil } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
                             .buttonStyle(.borderless)
-                            .frame(minWidth: 44, minHeight: 44)
                             .accessibilityLabel(L("Não medido", "Not Measured"))
                     }
                 }

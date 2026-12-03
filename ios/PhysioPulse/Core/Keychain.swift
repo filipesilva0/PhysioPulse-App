@@ -67,8 +67,8 @@ enum Keychain {
             }
         }
         return try await Task.detached(priority: .userInitiated) { () throws -> String in
-            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: tokenService,
-                                    kSecAttrAccount as String: account, kSecReturnData as String: true,
+            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Keychain.tokenService,
+                                    kSecAttrAccount as String: Keychain.account, kSecReturnData as String: true,
                                     kSecUseAuthenticationContext as String: ctx]
             var out: CFTypeRef?
             let s = SecItemCopyMatching(q as CFDictionary, &out)

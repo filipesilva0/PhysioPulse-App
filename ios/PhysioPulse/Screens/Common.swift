@@ -31,7 +31,7 @@ struct MainTabs: View {
             RecordingSheet()
         }
         // Haptics when a recording really starts, and when it reached the server.
-        .sensoryFeedback(trigger: model.recorder.state) { old, new in old == .starting && new == .recording ? .start : nil }
+        .sensoryFeedback(trigger: model.recorder.state) { old, new in old == .starting && new == .recording ? SensoryFeedback.start : nil }
         .sensoryFeedback(.success, trigger: model.recorder.sentSeconds)
         .alert(L("Gravação enviada", "Recording Sent"), isPresented: Binding(get: { model.recorder.sentSeconds != nil }, set: { if !$0 { model.recorder.sentSeconds = nil } })) {
             Button(L("OK", "OK")) {}
@@ -41,7 +41,8 @@ struct MainTabs: View {
         }
         .onAppear {
             if Demo.on, let t = Demo.arg("-demoTab") {
-                model.tab = ["schedule": .schedule, "patients": .patients, "settings": .settings][t] ?? .today
+                let tabs: [String: AppModel.Tab] = ["schedule": .schedule, "patients": .patients, "settings": .settings]
+                model.tab = tabs[t] ?? .today
             }
         }
     }

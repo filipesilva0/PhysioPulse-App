@@ -82,3 +82,11 @@ Owner:
 | `claude/releases/vX.Y.Z.md` | Release notes (first paragraph shown in the app) |
 
 Release files (stable names): `PhysioPulse-mac-apple-silicon.dmg`, `PhysioPulse-mac-apple-silicon.app.tar.gz` (+ `.sig`, the update), `PhysioPulse-windows-x64-setup.exe` (+ `.sig`, first install and update), `latest.json`.
+
+## iPhone (native app in `ios/`, 3 Dec 2026)
+The iPhone app has its own version (X.Y.Z, same rules as above) and no signed download: the owner's Mac builds it (free Apple account).
+1. Bump `MARKETING_VERSION` in `ios/Config/Base.xcconfig` and `version`, `date`, `notes_pt`, `notes_en` in `ios/version.json` (the same X.Y.Z).
+2. Check `.github/workflows/ios.yml` is green on the branch (it compiles both builds and screenshots the screens).
+3. Merge to `main`. That is the release: the in-app check reads `ios/version.json` from `main`, and `ios/Atualizar iPhone.command` pulls `main`.
+4. Tell the owner to double-click **Atualizar iPhone** on the Mac (or let the 13:00 automatic run do it).
+A desktop-only change doesn't need an iPhone release, and the other way round.

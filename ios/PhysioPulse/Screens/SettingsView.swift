@@ -45,7 +45,7 @@ struct SettingsView: View {
                     LabeledContent(L("Versão", "Version"), value: Updates.installed)
                     if let e = Updates.expires {
                         LabeledContent(L("Abre até", "Opens until")) {
-                            Text("\(Fmt.date(e)), \(Fmt.time(e))").foregroundStyle(e.timeIntervalSinceNow < 2 * 86_400 ? .orange : .secondary)
+                            Text("\(Fmt.date(e)), \(Fmt.time(e))").foregroundStyle(e.timeIntervalSinceNow < 2 * 86_400 ? Color.orange : Color.secondary)
                         }
                     }
                     Button {

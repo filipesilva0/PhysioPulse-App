@@ -15,11 +15,13 @@ enum Lang: String, CaseIterable, Identifiable {
 @Observable
 final class Prefs {
     static let shared = Prefs()
+    private var stored: Lang
     var lang: Lang {
-        didSet { UserDefaults.standard.set(lang.rawValue, forKey: "lang") }
+        get { stored }
+        set { stored = newValue; UserDefaults.standard.set(newValue.rawValue, forKey: "lang") }
     }
     private init() {
-        lang = Lang(rawValue: UserDefaults.standard.string(forKey: "lang") ?? "") ?? .pt
+        stored = Lang(rawValue: UserDefaults.standard.string(forKey: "lang") ?? "") ?? .pt
     }
 }
 

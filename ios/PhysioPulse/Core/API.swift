@@ -137,7 +137,7 @@ final class API: @unchecked Sendable {
         guard path.hasPrefix("/"), !path.contains(".."), !path.contains("://") else {
             throw APIError.local("invalid", "Pedido inválido.", "Invalid request.")
         }
-        if Demo.on { return try JSONSerialization.data(withJSONObject: Demo.json(method, path)) }
+        if Demo.on { return Demo.data(method, path) }
         guard let b = base, let url = URL(string: "\(b)/api\(path)") else {
             throw APIError.local("no_server", "Ainda não há servidor configurado.", "No server set up yet.")
         }

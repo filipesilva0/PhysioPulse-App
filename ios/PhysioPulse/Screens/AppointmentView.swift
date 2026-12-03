@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// One appointment: when, who, where (home visits), the front-desk note; then what you can do with it —
 /// mark it done or missed (or put it back), open the patient's file, write the evolution note, record the session.
