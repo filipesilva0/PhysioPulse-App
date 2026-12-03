@@ -166,7 +166,7 @@ export function TimeGrid({ cols, H, compactWeek, sel, onSel, title, color, statu
     const draggable = canDrag(a);
     return (
       <button key={a.id + (preview ? "-p" : "")} data-appt={a.id}
-        className={`gc ${block ? "block" : ""} ${sel === a.id ? "sel" : ""} ${preview ? "dragging" : ""} ${drag?.on && drag.a.id === a.id && !preview ? "ghosted" : ""} ${draggable ? "can-drag" : ""} ${a.status === "no_show" ? "faded" : ""}`}
+        className={`gc ${block ? "block" : ""} ${sel === a.id ? "sel" : ""} ${preview ? "dragging" : ""} ${drag?.on && drag.a.id === a.id && !preview ? "ghosted" : ""} ${draggable ? "can-drag" : ""} ${a.status === "no_show" ? "faded" : ""} ${!block && new Date(eIso).getTime() <= Date.now() ? "past" : ""}`}
         style={{ ["--tc" as string]: color(a), top: top + gap / 2, height, left, width }}
         aria-label={`${title(a)}, ${time}, ${a.therapist_name ?? L("Toda a clínica", "Whole clinic")}, ${st}`}
         onClick={() => { if (!justDragged.current) onSel(a.id); }}
@@ -177,7 +177,8 @@ export function TimeGrid({ cols, H, compactWeek, sel, onSel, title, color, statu
         ) : (
           <>
             <span className="r1"><span className="nm">{title(a)}</span>{icons}</span>
-            <span className="r2">{time}{!block && ` • ${st}`}</span>
+            {/* Week columns are narrow: the time alone, so it isn't cut to "08:30–09:15 • …" (the status is in the label). */}
+            <span className="r2">{time}{!block && !compactWeek && ` • ${st}`}</span>
             {rows >= 3 && <span className="r2">{block ? (a.therapist_name ?? L("Toda a clínica", "Whole clinic")) : `${kindLabel(a.kind, lang)}${!cols[ci].therapistId && a.therapist_name ? ` • ${a.therapist_name}` : ""}`}</span>}
           </>
         )}

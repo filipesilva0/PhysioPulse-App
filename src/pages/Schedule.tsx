@@ -1,21 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
-import { BellRing, Clock, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, FileText, X, CalendarDays, Check, UserX, RotateCcw, Plus, Trash2, Sparkles, UserPlus, AlertTriangle } from "lucide-react";
+import { MoreHorizontal, BellRing, Clock, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, FileText, X, CalendarDays, Check, UserX, RotateCcw, Plus, Trash2, Sparkles, UserPlus, AlertTriangle } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import {
-  useApi, relWhen, canClose, addDays, monday, ymd, sameDay, hm, range, fmtDate, fmtDay, weekdayShort, toneFor, kindLabel, statusLabel, blockLabel,
+  useApi, relWhen, relDay, canClose, addDays, monday, ymd, sameDay, hm, range, fmtDate, fmtDay, weekdayShort, toneFor, kindLabel, statusLabel, blockLabel,
   type Appointment, type BookingRequest, type Overlap, type RequestSlot, type RequestSuggestion, type Therapist, type Waiting,
 } from "../lib/data";
-import { Layout, SubItem } from "../components/Layout";
+import { Layout, SubItem, Toolbar } from "../components/Layout";
 import { Badge, DayStrip, Empty, Head, Seg, Sheet } from "../components/ui";
 import { AddAttendee, AddWaitlist, CancelAppointment, EditAppointment, NewAppointment, NewRequest } from "../components/Sheets";
-import { setStatus } from "../components/menus";
+import { apptItems, openMenu, setStatus } from "../components/menus";
 import { TimeGrid, hNum, type GridCol } from "../components/TimeGrid";
 import { RemindersPanel, remindersNav, type ReminderDay } from "../components/Reminders";
 
-type View = "day" | "week" | "month";
+type View = "list" | "day" | "week" | "month";
 const START = 8;
 const DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+/** The list view (Foco's "Próximos dias") covers today and the next two weeks. */
+const LIST_DAYS = 14;
+/** Free time shorter than this isn't worth a row. */
+const MIN_FREE = 60;
 
 /** A website request asks for a time of day, not an hour (phase 4a). */
 const partLabel = (p: string, L: (pt: string, en: string) => string) =>
@@ -24,14 +28,15 @@ const partLabel = (p: string, L: (pt: string, en: string) => string) =>
 export default function Schedule() {
   const app = useApp();
   const { L, lang, openSheet, openPatient, toast } = app;
-  const [view, setView] = useState<View>("day");
+  const [view, setView] = useState<View>("list");
   const [cur, setCur] = useState(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; });
   const [sel, setSel] = useState<string | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   
   const wk = monday(cur);
   const monthStart = monday(new Date(cur.getFullYear(), cur.getMonth(), 1));
-  const [from, to] = view === "month" ? [monthStart, addDays(monthStart, 42)] : [wk, addDays(wk, 7)];
+  const today0 = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
+  const [from, to] = view === "list" ? [today0, addDays(today0, LIST_DAYS)] : view === "month" ? [monthStart, addDays(monthStart, 42)] : [wk, addDays(wk, 7)];
   const { data: list, error } = useApi<Appointment[]>(`/appointments?${range(from, to)}&include_cancelled=true`);
   const { data: ths } = useApi<Therapist[]>("/therapists");
   const { data: reqs } = useApi<BookingRequest[]>("/booking-requests?status=pending");
@@ -51,7 +56,7 @@ export default function Schedule() {
   const today = new Date();
 
   const step = (n: number) => {
-    const d = view === "day" ? addDays(cur, n) : view === "week" ? addDays(cur, 7 * n) : new Date(cur.getFullYear(), cur.getMonth() + n, 1);
+    const d = view === "day" || view === "list" ? addDays(cur, n) : view === "week" ? addDays(cur, 7 * n) : new Date(cur.getFullYear(), cur.getMonth() + n, 1);
     setCur(d);
   };
   const goDay = (d: Date) => setCur(d);
@@ -189,28 +194,50 @@ export default function Schedule() {
       onBook={book} onMove={(a, s, e, col) => { moveTo(a, s, e, col); }} canDrag={canDrag} />
   );
   const dayClosed = view === "day" && !openOf(cur) && !dayList(cur).length;
+  // Foco (3 Dec 2026): the view switcher and whose appointments show sit in the window toolbar with the one green
+  // action; the page keeps only moving through time. "Lista" (the next two weeks, day by day, with free time you can
+  // click to book) is the first view, like Things' Upcoming; Dia, Semana and Mês stay one click away.
+  const who = (ths?.length ?? 0) > 1 && (
+    <div className="sched-who" role="group" aria-label={L("Mostrar fisioterapeutas", "Show therapists")}>
+      {ths!.map((t) => (
+        <button key={t.id} className="legend-chip" aria-pressed={!hidden.includes(t.id)} style={{ ["--c" as string]: toneFor(ths, t.id) }}
+          title={hidden.includes(t.id) ? L(`Mostrar ${t.name}`, `Show ${t.name}`) : L(`Ocultar ${t.name}`, `Hide ${t.name}`)}
+          onClick={() => setHidden(hidden.includes(t.id) ? hidden.filter((x) => x !== t.id) : [...hidden, t.id])}><i />{t.name.split(" ")[0]}</button>
+      ))}
+    </div>
+  );
+  const toolbar = (
+    <Toolbar center={<Seg label={L("Vista", "View")} value={view} onChange={setView} options={[["list", L("Lista", "List")], ["day", L("Dia", "Day")], ["week", L("Semana", "Week")], ["month", L("Mês", "Month")]]} />}
+      actions={<>{who}<button className="btn pri" onClick={newAt}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button></>} />
+  );
+  if (view === "list") {
+    return (
+      <Layout label={L("Agenda", "Schedule")} sub={sub}>
+        {toolbar}
+        <div className="wrap foco">
+          <div className="foco-head"><h1><CalendarDays className="foco-ic" aria-hidden="true" />{L("Agenda", "Schedule")}</h1></div>
+          <p className="foco-sub">{error ? <span className="err">{error}</span> : !list ? L("A carregar…", "Loading…") : L(`Próximos dias · ${n} marcações nas próximas duas semanas`, `Coming days · ${n} appointments in the next two weeks`)}</p>
+          {!list && !error && <div className="skel" style={{ height: 200, marginTop: 20 }} />}
+          {list && <AgendaList days={Array.from({ length: LIST_DAYS }, (_, i) => addDays(today0, i))} appts={shown} ths={(ths ?? []).filter((t) => !hidden.includes(t.id))} openOf={openOf}
+            title={title} color={color} onPick={pick} onBook={book} />}
+        </div>
+      </Layout>
+    );
+  }
   return (
     <Layout label={L("Agenda", "Schedule")} sub={sub}>
+      {toolbar}
       <div className="wrap wide">
-        <Head title={heading} sub={error ? <span className="err">{error}</span> : !list ? L("A carregar…", "Loading…") : L(`${n} marcações ${unit}`, `${n} appointments ${unit}`).trim()}>
-          <button className="btn pri" onClick={newAt}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button>
-        </Head>
-        {/* One toolbar row (23 Nov 2026 overhaul): moving through time, the view, and whose appointments show. */}
-        <div className="toolrow sched-bar">
+        <div className="sched-top">
           <div className="sched-nav" role="group" aria-label={L("Navegar", "Navigate")}>
-          <button className="btn" aria-label={view === "day" ? L("Dia anterior", "Previous day") : view === "week" ? L("Semana anterior", "Previous week") : L("Mês anterior", "Previous month")} onClick={() => step(-1)}><ChevronLeft /></button>
-          <button className="btn" onClick={() => goDay((() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })())}>{L("Hoje", "Today")}</button>
-          <button className="btn" aria-label={view === "day" ? L("Dia seguinte", "Next day") : view === "week" ? L("Semana seguinte", "Next week") : L("Mês seguinte", "Next month")} onClick={() => step(1)}><ChevronRight /></button>
+            <button className="btn icon" aria-label={view === "day" ? L("Dia anterior", "Previous day") : view === "week" ? L("Semana anterior", "Previous week") : L("Mês anterior", "Previous month")} onClick={() => step(-1)}><ChevronLeft /></button>
+            <button className="btn" onClick={() => goDay(today0)}>{L("Hoje", "Today")}</button>
+            <button className="btn icon" aria-label={view === "day" ? L("Dia seguinte", "Next day") : view === "week" ? L("Semana seguinte", "Next week") : L("Mês seguinte", "Next month")} onClick={() => step(1)}><ChevronRight /></button>
           </div>
-          <Seg label={L("Vista", "View")} value={view} onChange={setView} options={[["day", L("Dia", "Day")], ["week", L("Semana", "Week")], ["month", L("Mês", "Month")]]} />
-          {(ths?.length ?? 0) > 1 && (
-            <div className="sched-who" role="group" aria-label={L("Mostrar fisioterapeutas", "Show therapists")}>
-              {ths!.map((t) => (
-                <button key={t.id} className="legend-chip" aria-pressed={!hidden.includes(t.id)} style={{ ["--c" as string]: toneFor(ths, t.id) }}
-                  onClick={() => setHidden(hidden.includes(t.id) ? hidden.filter((x) => x !== t.id) : [...hidden, t.id])}><i />{t.name}</button>
-              ))}
-            </div>
-          )}
+          <div className="sched-title">
+            <h1>{heading}</h1>
+            <p className="foco-sub">{error ? <span className="err">{error}</span> : !list ? L("A carregar…", "Loading…") : L(`${n} marcações ${unit}`, `${n} appointments ${unit}`).trim()}</p>
+          </div>
         </div>
         {view === "month" ? (
           <MonthView start={monthStart} month={cur.getMonth()} appts={visible} title={title} color={color} onDay={(d) => { goDay(d); setView("day"); }} />
@@ -229,6 +256,94 @@ export default function Schedule() {
         {view !== "month" && !dayClosed && <p className="small muted tg-hint">{L("Clique numa hora livre para marcar. Arraste uma marcação para a mudar de hora, de dia ou de fisioterapeuta; arraste a margem de baixo para mudar a duração.", "Click a free time to book it. Drag an appointment to change its time, day or therapist; drag its bottom edge to change its length.")}</p>}
       </div>
     </Layout>
+  );
+}
+
+/** One gap in a therapist's day. */
+interface Free { s: number; e: number; who: string[]; ids: string[] }
+
+/** Free time on a day, per therapist shown, merged when several share the same gap ("com os dois"). Only from now on,
+ *  inside the opening hours, and at least MIN_FREE minutes. */
+function freeTime(d: Date, appts: Appointment[], ths: Therapist[], open: [number, number] | null, now: Date): Free[] {
+  if (!open || !ths.length) return [];
+  const base = new Date(d); base.setHours(0, 0, 0, 0);
+  const at = (h: number) => base.getTime() + h * 3600e3;
+  let start = at(open[0]); const end = at(open[1]);
+  if (sameDay(d, now)) start = Math.max(start, Math.ceil(now.getTime() / 900e3) * 900e3);
+  const out: Free[] = [];
+  for (const t of ths) {
+    const busy = appts.filter((x) => x.status !== "cancelled" && (x.therapist_id === t.id || (x.kind === "block" && !x.therapist_id)))
+      .map((x) => [new Date(x.starts_at).getTime(), new Date(x.ends_at).getTime()] as const).sort((a, b) => a[0] - b[0]);
+    let cur = start;
+    const push = (s: number, e: number) => {
+      if (e - s < MIN_FREE * 60e3) return;
+      const same = out.find((f) => f.s === s && f.e === e);
+      if (same) { same.who.push(t.name.split(" ")[0]); same.ids.push(t.id); } else out.push({ s, e, who: [t.name.split(" ")[0]], ids: [t.id] });
+    };
+    for (const [bs, be] of busy) { if (bs > cur) push(cur, Math.min(bs, end)); cur = Math.max(cur, be); if (cur >= end) break; }
+    if (cur < end) push(cur, end);
+  }
+  return out;
+}
+
+/** The Lista view: each day with its appointments in time order, past ones dimmed, and free time as a row to book. */
+function AgendaList({ days, appts, ths, openOf, title, color, onPick, onBook }: {
+  days: Date[]; appts: Appointment[]; ths: Therapist[]; openOf: (d: Date) => [number, number] | null;
+  title: (x: Appointment) => string; color: (x: Appointment) => string; onPick: (id: string) => void; onBook: (at: Date, therapistId?: string | null) => void;
+}) {
+  const app = useApp();
+  const { L, lang } = app;
+  const now = new Date();
+  const hhmm = (ms: number) => hm(new Date(ms).toISOString());
+  const shownDays = days.filter((d, i) => i < 2 || appts.some((x) => sameDay(new Date(x.starts_at), d)));
+  return (
+    <div className="ag-list">
+      {shownDays.map((d) => {
+        const list = appts.filter((x) => sameDay(new Date(x.starts_at), d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+        const real = list.filter((x) => x.kind !== "block");
+        const free = freeTime(d, list, ths, openOf(d), now);
+        type Item = { t: number; a?: Appointment; f?: Free };
+        const items: Item[] = [...list.map((a) => ({ t: new Date(a.starts_at).getTime(), a })), ...free.map((f) => ({ t: f.s, f }))].sort((x, y) => x.t - y.t);
+        const isToday = sameDay(d, now);
+        const label = relDay(d, lang);
+        return (
+          <section key={ymd(d)} className="ag-day" aria-label={fmtDay(d, lang)}>
+            <div className={`ag-head ${isToday ? "today" : ""}`}>
+              <span className="ag-num num">{d.getDate()}</span>
+              <h2>{/^\d/.test(label) ? fmtDate(d, lang, { weekday: "long" }).replace(/^./, (c) => c.toUpperCase()) : label.split(",")[0]}</h2>
+              <span className="ag-count">{real.length ? L(`${real.length} ${real.length === 1 ? "marcação" : "marcações"}`, `${real.length} ${real.length === 1 ? "appointment" : "appointments"}`) : openOf(d) ? "" : L("Fechado", "Closed")}</span>
+            </div>
+            {items.length === 0 && <p className="foco-quiet">{openOf(d) ? L("Nada marcado.", "Nothing booked.") : L("A clínica está fechada.", "The clinic is closed.")}</p>}
+            <div className="frows">
+              {items.map((it) => it.f ? (
+                <button key={`f${it.f.s}${it.f.ids.join()}`} className="frow ag-free" onClick={() => onBook(new Date(it.f!.s), it.f!.ids.length === 1 ? it.f!.ids[0] : undefined)}>
+                  <span className="f-time num">{hhmm(it.f.s)}</span>
+                  <span className="f-main"><Plus size={14} />{L(`Livre até às ${hhmm(it.f.e)}`, `Free until ${hhmm(it.f.e)}`)}<span className="f-detail">{ths.length > 1 ? (it.f.who.length === ths.length ? (ths.length === 2 ? L("com os dois", "with both") : L("com todos", "with everyone")) : L(`com ${it.f.who.join(" e ")}`, `with ${it.f.who.join(" and ")}`)) : ""}</span></span>
+                  <span /><span />
+                </button>
+              ) : (() => {
+                const x = it.a!;
+                const past = new Date(x.ends_at) <= now || x.status !== "booked";
+                return (
+                  <div key={x.id} role="button" tabIndex={0} className={`frow ${past ? "dim" : ""} ${x.kind === "block" ? "ag-block" : ""}`} onClick={() => onPick(x.id)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(x.id); } }}
+                    onContextMenu={(e) => openMenu(app, e, apptItems(app, x))}>
+                    <span className="f-time num">{hm(x.starts_at)}</span>
+                    <span className="f-main">{title(x)}<span className="f-detail">{x.kind === "block" ? `${hm(x.starts_at)}–${hm(x.ends_at)}` : kindLabel(x.kind, lang)}</span>
+                      {x.status === "done" && <span className="f-detail">· {statusLabel("done", lang)}</span>}
+                      {x.status === "no_show" && <Badge tone="warn">{statusLabel("no_show", lang)}</Badge>}
+                      {x.status === "booked" && new Date(x.ends_at) <= now && <Badge>{L("Por fechar", "Not marked")}</Badge>}</span>
+                    <span className="f-who">{x.kind !== "block" && <><i style={{ background: color(x) }} aria-hidden="true" />{x.therapist_name}</>}</span>
+                    <button className="btn icon sm more" aria-label={L(`Mais ações para ${title(x)}, ${hm(x.starts_at)}`, `More actions for ${title(x)}, ${hm(x.starts_at)}`)} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); openMenu(app, e, apptItems(app, x)); }}><MoreHorizontal /></button>
+                  </div>
+                );
+              })())}
+            </div>
+          </section>
+        );
+      })}
+      <p className="foco-quiet">{L("Mostra hoje e as próximas duas semanas. Os dias sem marcações não aparecem.", "Shows today and the next two weeks. Days with nothing booked are left out.")}</p>
+    </div>
   );
 }
 

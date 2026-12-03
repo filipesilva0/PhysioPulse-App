@@ -219,3 +219,88 @@
 .trow.urgent .trow-ic { color: var(--bad); }
 /* The therapist's colour sits next to their name only, so it never reads as a status colour (3 Dec 2026). */
 .f-who .f-state { color: var(--text3); margin-right: 10px; }
+
+/* Toolbar slots (3 Dec 2026): a page's view switcher sits in the centre of the window toolbar and its one
+   green action at the trailing edge, as in Mail, Calendar and Notes. */
+.tb-center { display: flex; justify-content: center; align-items: center; min-width: 0; }
+.tb-actions { display: flex; align-items: center; gap: 6px; }
+.tb-actions:empty { display: none; }
+.tb-actions .btn { height: 28px; }
+.tb-center .seg { background: var(--field); }
+.tb-inline { display: flex; justify-content: center; margin-bottom: 12px; }
+
+/* Patient file in the Foco column (3 Dec 2026). */
+.pfile .crumb { margin-top: 10px; }
+.pf-head { display: flex; gap: 14px; align-items: flex-start; margin: 6px 0 14px; }
+.pf-head .avatar { margin-top: 4px; }
+.pf-id { min-width: 0; }
+.pf-id h1 { margin: 0; font-size: calc(var(--fs-title) + 2px); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
+.pf-id .foco-sub { margin: 4px 0 0; }
+.pf-complaint { margin: 6px 0 0; font-size: var(--fs-body); }
+.pfile .meta-line { margin: 0 0 14px; }
+.notice .notice-act { margin-left: auto; color: var(--teal-text); font-weight: 500; }
+.pf-docs > section { scroll-margin-top: 12px; }
+.pf-docs > section:first-child .foco-h { margin-top: 8px; }
+.pf-docs .foco-h { margin-bottom: 10px; }
+
+/* No cards in the Foco column (STYLE.md: "no cards, except one raised card for what matters now"): grouped
+   rows become plain rows with hairlines, tiles become sections under a green heading. */
+.wrap.foco .rows { background: none; box-shadow: none; border-radius: 0; overflow: visible; }
+.wrap.foco .rows > .row { padding-left: 4px; padding-right: 4px; border-top: 0; box-shadow: 0 -1px 0 var(--line); border-radius: 0; }
+.wrap.foco .rows > .row:first-child { box-shadow: none; }
+.wrap.foco .tile { background: none; box-shadow: none; border-radius: 0; padding: 0; }
+.wrap.foco .tile-head { padding-bottom: 6px; border-bottom: 1px solid var(--line); margin: 20px 0 6px; align-items: center; }
+.wrap.foco .tile-head h2 { font-family: var(--font); font-size: var(--fs-body); font-weight: 700; color: var(--teal-text); letter-spacing: 0; }
+.wrap.foco .tile .rows { margin: 0; }
+.wrap.foco .card.pad { background: none; box-shadow: none; border-radius: 0; padding: 12px 4px; }
+.wrap.foco .stack > .card.pad + .card.pad { box-shadow: 0 -1px 0 var(--line); }
+
+/* The toolbar's centre never overlaps its ends; when the window is too narrow for a page's view switcher it
+   moves to the top of the page (HIG: toolbar items that don't fit move out of the way, nothing is cut off). */
+.titlebar { grid-template-columns: auto minmax(0, 1fr) auto; }
+.tb-center { overflow: hidden; }
+.tb-center .seg button { padding: 0 11px; }
+.view-inline { display: none; justify-content: center; margin: 10px 0 2px; }
+@media (max-width: 1239px) {
+  .tb-center > .seg { display: none; }
+  .view-inline { display: flex; }
+}
+@media (max-width: 760px) { .tb-center { display: none; } }
+
+/* Pagamentos in the patient file (Foco). */
+.pay-due { font-size: calc(var(--fs-title) + 2px); font-weight: 700; letter-spacing: -.01em; margin: 6px 0 4px; }
+.pay-due.owed { color: var(--warn); }
+.pay-owed { display: flex; justify-content: space-between; color: var(--text2); padding: 2px 0; }
+.pay-plan { display: flex; gap: 8px; align-items: flex-start; padding: 8px 4px; }
+.pay-plan + .pay-plan { box-shadow: 0 -1px 0 var(--line); }
+.wrap.foco .section-title h2 { font-family: var(--font); font-size: var(--fs-body); font-weight: 700; color: var(--teal-text); letter-spacing: 0; }
+.wrap.foco .section-title { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.wrap.foco .toolrow { margin: 18px 0 8px; }
+.wrap.foco .toolrow .search { flex: 1; width: auto; height: 34px; box-shadow: none; background: var(--field); border-radius: var(--r-sm); }
+
+/* Agenda › Lista (Foco, 3 Dec 2026): day headings with a big date, plain rows, free time as a green row to book. */
+.ag-day + .ag-day { margin-top: 8px; }
+.ag-head { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 2px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.ag-num { font-size: 26px; font-weight: 700; line-height: 1; letter-spacing: -.02em; min-width: 30px; }
+.ag-head h2 { margin: 0; font-family: var(--font); font-size: var(--fs-body); font-weight: 700; letter-spacing: 0; flex: 1; }
+.ag-head.today .ag-num, .ag-head.today h2 { color: var(--teal-text); }
+.ag-count { color: var(--text2); font-size: var(--fs-sub); }
+.frow.ag-free { border: 0; background: none; width: 100%; text-align: left; color: var(--teal-text); font: inherit; cursor: pointer; }
+.frow.ag-free .f-time { font-weight: 500; }
+.frow.ag-free .f-main svg.lucide { color: var(--teal-text); }
+.frow.ag-free .f-detail { color: var(--teal-text); opacity: .8; }
+.frow.ag-block .f-main { color: var(--text2); font-style: normal; }
+.frow .more:focus-visible, .frow:hover .more, .frow:focus-within .more { opacity: 1; }
+
+/* Agenda grids: one row with ‹ Hoje › and the title; the view and the people are in the toolbar. */
+.sched-top { display: flex; align-items: center; gap: 16px; margin: 14px 0 14px; }
+.sched-title h1 { margin: 0; font-size: calc(var(--fs-title) + 2px); font-weight: 700; letter-spacing: -.02em; line-height: 1.15; }
+.sched-title .foco-sub { margin: 2px 0 0; }
+.sched-nav { display: flex; gap: 4px; }
+.tb-actions .sched-who { display: flex; gap: 4px; }
+.tb-actions .legend-chip { height: 28px; }
+@media (max-width: 1239px) { .tb-actions .sched-who { display: none; } }
+/* Past appointments in Day and Week are dimmed, as in Calendar (critique 9). */
+.gc.past:not(.sel) { opacity: .55; }
+.sb-group:has(.sb-sections:empty) { display: none; }
+.sb-group .sb-sections { padding-left: 0; }

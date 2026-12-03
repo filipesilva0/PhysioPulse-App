@@ -10,7 +10,7 @@ import { useApi, hm, range, addDays, NOTE_TEMPLATES, type Appointment, type Pati
 import { isRecording, stopRecording } from "./lib/recorder";
 import { RecordSheet, RecordingPill } from "./components/Recording";
 import { HoldButton, Mark, Sheet } from "./components/ui";
-import { AssistSlot, SectionsSlot } from "./components/Layout";
+import { AssistSlot, SectionsSlot, ToolbarSlot } from "./components/Layout";
 import { useAttention } from "./lib/attention";
 import { Assistant } from "./components/Assistant";
 import { NewAppointment, NewPatient, RecordPayment, SellPlan } from "./components/Sheets";
@@ -99,6 +99,9 @@ export default function App() {
   const [sideHidden, setSideHidden] = useState<boolean>(() => !!saved.sideHidden);
   /** Where a page's own sections go: under its row in the sidebar (Layout portals them here). */
   const [secEl, setSecEl] = useState<HTMLElement | null>(null);
+  const [tbCenter, setTbCenter] = useState<HTMLElement | null>(null);
+  const [tbActions, setTbActions] = useState<HTMLElement | null>(null);
+  const tbSlots = useMemo(() => ({ center: tbCenter, actions: tbActions }), [tbCenter, tbActions]);
   const [menu, setMenu] = useState<string | null>(null);
   /** The open submenu of the one Menu button (23 Nov 2026: File, Edit, View… folded into one button). */
   const [sub, setSub] = useState<string | null>(null);
@@ -522,10 +525,14 @@ export default function App() {
                   <button className="sb-item" aria-current={page === p.id ? "page" : undefined} title={`${L(p.pt, p.en)} (${ks(`⌘${i + 1}`, `Ctrl+${i + 1}`)})`} onClick={() => go(p.id)}>
                     {p.icon}<span className="ell">{L(p.pt, p.en)}</span>{p.id === "todo" && <TodoCount />}
                   </button>
-                  {page === p.id && <div className="sb-sections" ref={setSecEl} />}
                 </Fragment>
               ))}
-              {page === "settings" && <><div className="sb-head">{L("Definições", "Settings")}</div><div className="sb-sections" ref={setSecEl} /></>}
+              {/* The current page's sections, in a group of their own after the pages (critique 14): opening or
+                  leaving a page never moves the rows above, so the row under the pointer stays the one you meant. */}
+              <div className="sb-group">
+                <div className="sb-head">{page === "settings" ? L("Definições", "Settings") : (() => { const cp = PAGES.find((x) => x.id === page); return cp ? L(cp.pt, cp.en) : ""; })()}</div>
+                <div className="sb-sections" ref={setSecEl} />
+              </div>
             </nav>
             <div className="sb-foot" data-menu-root>
               <button className={`sb-item sb-me ${page === "settings" ? "on" : ""}`} aria-haspopup="menu" aria-expanded={menu === "profile"} onClick={() => setMenu(menu === "profile" ? null : "profile")}>
@@ -564,7 +571,9 @@ export default function App() {
             <button className="iconbtn" disabled={!hist.current.fwd.length} onClick={goForward} title={L("Seguinte", "Forward")} aria-label={L("Seguinte", "Forward")}><ChevronRight /></button>
             <RecordingPill />
           </div>
+          <div className="tb-center" ref={setTbCenter} data-tauri-drag-region />
           <div className="tb-trail" data-tauri-drag-region>
+            <div className="tb-actions" ref={setTbActions} />
             {canAssist && <button className="iconbtn ai" aria-pressed={assist} aria-haspopup="dialog" onClick={() => run("toggle_assistant")} title={`${L("Assistente", "Assistant")} (${ks("⌥⌘A", "Ctrl+Alt+A")})`} aria-label={assist ? L("Fechar assistente", "Close Assistant") : L("Abrir assistente", "Open Assistant")}><Sparkles /></button>}
             {showMenus && (
               /* One Menu button instead of five words (23 Nov 2026): the words pushed the page names out of the bar on a
@@ -589,6 +598,7 @@ export default function App() {
           </div>
         </header>
 
+        <ToolbarSlot.Provider value={tbSlots}>
         <SectionsSlot.Provider value={sideHidden ? null : secEl}>
         <AssistSlot.Provider value={null}>
           {page === "today" && <Today />}
@@ -600,6 +610,7 @@ export default function App() {
           {page === "settings" && <Settings />}
         </AssistSlot.Provider>
         </SectionsSlot.Provider>
+        </ToolbarSlot.Provider>
 
         {/* The assistant floats in front of everything (owner, 13 Nov 2026: "not a side panel, but a new panel in front"). */}
         {assist && canAssist && (

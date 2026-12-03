@@ -7,7 +7,7 @@ import {
   useApi, addDays, sameDay, hm, range, fmtDay, toneFor, kindLabel, statusLabel, blockLabel,
   type Appointment, type Therapist,
 } from "../lib/data";
-import { Layout } from "../components/Layout";
+import { Layout, Toolbar } from "../components/Layout";
 import { Badge } from "../components/ui";
 import { NewAppointment, RecordPayment } from "../components/Sheets";
 import { apptItems, openMenu } from "../components/menus";
@@ -76,14 +76,14 @@ export default function Today() {
   };
   return (
     <Layout label={L("Hoje", "Today")}>
-      <div className="wrap foco">
-        <div className="foco-head">
-          <h1><Sun className="foco-ic" aria-hidden="true" />{L("Hoje", "Today")}</h1>
-          <div className="head-actions">
+      <Toolbar actions={<>
             {/* One green action per page (Foco); payments stay one click away, and in File › Record Payment… (⇧⌘P). */}
             <button className="btn icon" title={`${L("Registar pagamento…", "Record Payment…")} (${ks("⇧⌘P", "Ctrl+Shift+P")})`} aria-label={L("Registar pagamento…", "Record Payment…")} onClick={() => openSheet(<RecordPayment />)}><Receipt /></button>
             <button className="btn pri" onClick={() => openSheet(<NewAppointment />)}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button>
-          </div>
+      </>} />
+      <div className="wrap foco">
+        <div className="foco-head">
+          <h1><Sun className="foco-ic" aria-hidden="true" />{L("Hoje", "Today")}</h1>
         </div>
         <p className="foco-sub">{subLine}</p>
 

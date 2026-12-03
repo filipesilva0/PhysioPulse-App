@@ -14,7 +14,7 @@ import {
   type Anamnesis, type Block, type DocKind, type DocumentRow, type ConsentKind, type ConsentRow, type ConsentText, type ConsentFull, type Note, type PatientFile,
   type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
 } from "../lib/data";
-import { Layout } from "../components/Layout";
+import { Layout, Toolbar } from "../components/Layout";
 import { Avatar, Badge, Empty, Field, Head, Seg, Sheet, Sparkline } from "../components/ui";
 import { AddDocuments, DocIcon, DocumentDetails, DocumentViewer } from "../components/DocSheets";
 import { NewAppointment, NewPatient, PatientDetails, RecordPayment, AccessLog, AddPrescription } from "../components/Sheets";
@@ -61,16 +61,22 @@ export default function Patients() {
     consents: L("Consentimentos", "Consents"), docs: L("Documentos", "Documents"), pay: L("Pagamentos", "Payments"),
   };
   const when = (iso: string) => relWhen(iso, lang);
+  /** The views in the toolbar: Prescrições, Consentimentos and Documentos are one view ("docs"). */
+  const viewOf = (t: Tab): Tab => (t === "rx" || t === "consents" ? "docs" : t);
+  const view = viewOf(tab);
+  const views = allowed.filter((t) => viewOf(t) === t);
+  const viewName: Record<Tab, string> = { ...tabName, docs: L("Documentos", "Documents") };
 
   // ── The list: every patient, searchable. Opening one shows the file (Back returns here). ──
   if (!patientId) {
     const total = Math.min(list.data?.length ?? 0, pages * PAGE);
     return (
       <Layout label={L("Utentes", "Patients")}>
-        <div className="wrap">
-          <Head title={L("Utentes", "Patients")} sub={list.data && !dq ? more ? L(`Mais de ${total} utentes`, `More than ${total} patients`) : L(`${total} utente${total === 1 ? "" : "s"}`, `${total} patient${total === 1 ? "" : "s"}`) : undefined}>
-            <button className="btn pri" onClick={() => openSheet(<NewPatient />)}><UserPlus />{L("Novo utente…", "New Patient…")}</button>
-          </Head>
+        <Toolbar center={<Seg label={L("Mostrar", "Show")} value={filter} onChange={setFilter} options={[["all", L("Todos", "All")], ["booked", L("Com marcação", "Booked")]]} />}
+          actions={<button className="btn pri" onClick={() => openSheet(<NewPatient />)}><UserPlus />{L("Novo utente…", "New Patient…")}</button>} />
+        <div className="wrap foco">
+          <div className="foco-head"><h1><Users className="foco-ic" aria-hidden="true" />{L("Utentes", "Patients")}</h1></div>
+          <p className="foco-sub">{list.data && !dq ? more ? L(`Mais de ${total} utentes`, `More than ${total} patients`) : L(`${total} utente${total === 1 ? "" : "s"}`, `${total} patient${total === 1 ? "" : "s"}`) : "\u00a0"}</p>
           {list.data && total === 0 && !dq ? (
             <Empty icon={<Users />} title={L("Ainda não há utentes", "No patients yet")} text={L("Registe o primeiro utente para abrir a ficha, marcar sessões e recolher consentimentos.", "Register the first patient to open their file, book sessions and collect consents.")}
               action={<button className="btn pri" onClick={() => openSheet(<NewPatient />)}><UserPlus />{L("Novo utente…", "New Patient…")}</button>} />
@@ -78,7 +84,6 @@ export default function Patients() {
             <>
               <div className="toolrow">
                 <label className="search"><Search /><input placeholder={L("Nome, n.º, telefone ou NIF", "Name, number, phone or NIF")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={L("Procurar utentes", "Search patients")} /></label>
-                <Seg label={L("Mostrar", "Show")} value={filter} onChange={setFilter} options={[["all", L("Todos", "All")], ["booked", L("Com marcação", "Booked")]]} />
               </div>
               {list.error && <p className="err">{list.error}</p>}
               {!list.data && <div className="skel" style={{ height: 160 }} />}
@@ -126,19 +131,41 @@ export default function Patients() {
   const missing = (["treatment", "data"] as ConsentKind[]).filter((k) => !f.consents.some((c) => c.kind === k && c.state !== "revoked" && c.state !== "expired" && (k !== "treatment" || c.granted)));
   const own = (f.plans ?? []).filter((x) => x.patient_id === p.id);
   const lowRx = f.prescriptions.filter((x) => x.remaining > 0 && (x.remaining <= 2 || (x.valid_until && x.valid_until <= ymd(new Date(Date.now() + 14 * 864e5)))));
+  const viewSeg = (
+          <div className="seg" role="tablist" aria-label={L("Ficha do utente", "Patient file")}>
+            {views.map((k) => {
+              // A dot on views with unsaved typed work (kept while you look elsewhere; audit C2).
+              const unsaved = (k === "anamnese" && anamnesisDrafts.has(p.id)) || (k === "notes" && !!noteDrafts.get(p.id) && noteDrafts.get(p.id)!.saved !== noteJson(noteDrafts.get(p.id)!));
+              return <button key={k} role="tab" aria-selected={view === k} aria-pressed={view === k} onClick={() => setTab(k)}>{viewName[k]}{unsaved && <span className="tab-dot" aria-label={L("alterações por guardar", "unsaved changes")} />}</button>;
+            })}
+          </div>
+  );
 
   return (
     <Layout label={L("Utentes", "Patients")}>
-      <div className="wrap">
-        <div className="crumb">{back}</div>
-        <Head title={<span style={{ display: "flex", gap: 12, alignItems: "center" }}><Avatar name={p.name} size="md" color={toneFor(ths, p.therapist_id)} />{p.name}</span>}
-          sub={<span style={{ marginLeft: 52, display: "block" }}>n.º {p.number}{a != null ? ` · ${a} ${L("anos", "years")}` : ""}{clinical && f.anamnesis?.main_complaint ? ` · ${f.anamnesis.main_complaint.split(/[.,;]/)[0]}` : ""}</span>}>
-          <button className="btn" disabled={!!p.anonymised_at} onClick={() => openSheet(<NewAppointment patientId={p.id} prescriptions={f.prescriptions} />)}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button>
+      {/* Foco (3 Dec 2026): the file's views are a segmented control in the window toolbar, with Nova marcação and ⋯
+          as plain symbols and one green action; the content is the centred 760 pt column. Prescrições, Consentimentos
+          and Documentos share one view (Documentos), so the control fits a 1024 pt window. */}
+      <Toolbar
+        center={viewSeg}
+        actions={<>
+          <button className="btn icon" disabled={!!p.anonymised_at} title={L("Nova marcação…", "New Appointment…")} aria-label={L("Nova marcação…", "New Appointment…")} onClick={() => openSheet(<NewAppointment patientId={p.id} prescriptions={f.prescriptions} />)}><CalendarPlus /></button>
+          <PatientActions f={f} />
           {clinical && !p.anonymised_at && !f.anamnesis?.main_complaint && !f.notes?.length ? <button className="btn pri" onClick={() => setTab("anamnese")}><ClipboardList />{L("Começar avaliação", "Start Assessment")}</button>
             : clinical ? <button className="btn pri" onClick={() => { setTab("notes"); setTimeout(() => { const t = document.querySelector<HTMLTextAreaElement>(".main textarea"); t?.scrollIntoView({ block: "center", behavior: "smooth" }); t?.focus({ preventScroll: true }); }, 60); }}><PenLine />{L("Nota de evolução", "Progress Note")}</button>
             : <button className="btn pri" onClick={() => setTab("consents")}><FileSignature />{L("Consentimentos", "Consents")}</button>}
-          <PatientActions f={f} />
-        </Head>
+        </>}
+      />
+      <div className="wrap foco pfile">
+        <div className="crumb">{back}</div>
+        <div className="pf-head">
+          <Avatar name={p.name} size="md" color={toneFor(ths, p.therapist_id)} />
+          <div className="pf-id">
+            <h1>{p.name}</h1>
+            <p className="foco-sub">{[`n.º ${p.number}`, a != null ? `${a} ${L("anos", "years")}` : null, p.phone || null, p.therapist_name || null].filter(Boolean).join(" · ")}</p>
+            {clinical && f.anamnesis?.main_complaint && <p className="pf-complaint">{f.anamnesis.main_complaint.split(/[.;]/)[0]}</p>}
+          </div>
+        </div>
         <dl className="meta-line">
           <div><dt>{L("Próxima", "Next")}</dt><dd>{next[0] ? <>{when(next[0].starts_at)}{next.length > 1 && <span className="muted">{L(` e mais ${next.length - 1}`, ` and ${next.length - 1} more`)}</span>}</> : "—"}</dd></div>
           {last && <div><dt>{L("Última", "Last")}</dt><dd>{relDay(last.starts_at, lang)}</dd></div>}
@@ -146,27 +173,18 @@ export default function Patients() {
             <div><dt>{L("Plano", "Plan")}</dt><dd>{own.length ? planShort(own[0], lang, L) : f.plans.length ? planShort(f.plans[0], lang, L) : L("Sessão a sessão", "Session by session")}{own.length > 1 && <span className="muted">{L(` e mais ${own.length - 1}`, ` and ${own.length - 1} more`)}</span>}
               {!p.anonymised_at && <button className="linkbtn" onClick={() => openSheet(own.length === 1 ? <ChangePlan plan={own[0]} /> : <SellPlan patientId={p.id} />)}>{own.length === 1 ? L("Mudar…", "Change…") : own.length ? L("Adicionar…", "Add…") : L("Escolher…", "Choose…")}</button>}</dd></div>
           )}
-          <div><dt>{L("Telemóvel", "Mobile")}</dt><dd>{p.phone || "—"}</dd></div>
           {p.email && <div><dt>Email</dt><dd>{p.email}</dd></div>}
           <div><dt>NIF</dt><dd>{p.nif || "—"}</dd></div>
-          <div><dt>{L("Fisioterapeuta", "Therapist")}</dt><dd>{p.therapist_name || "—"}</dd></div>
           {p.guardian_name && <div><dt>{L("Encarregado", "Guardian")}</dt><dd>{p.guardian_name}{p.guardian_phone ? `, ${p.guardian_phone}` : ""}</dd></div>}
         </dl>
         {p.admin_note && <p className="small muted" style={{ margin: "-6px 0 14px" }}>{p.admin_note}</p>}
         {p.anonymised_at && <div className="notices"><div className="notice info" role="note"><EyeOff />{L(`Anonimizado a ${fmtDate(p.anonymised_at, lang)}. A ficha já não identifica a pessoa e não pode receber novos contactos, documentos ou marcações.`, `Anonymised on ${fmtDate(p.anonymised_at, lang)}. The file no longer identifies the person and can’t take new contacts, documents or appointments.`)}</div></div>}
         {(missing.length > 0 || lowRx.length > 0) && (
           <div className="notices">
-            {missing.map((k) => <button key={k} className="notice" onClick={() => setTab("consents")}><FileSignature />{L(`Falta assinar: ${consentLabel(k, lang)}`, `Not signed yet: ${consentLabel(k, lang)}`)}</button>)}
+            {missing.length > 0 && <button className="notice" onClick={() => setTab("consents")}><FileSignature />{missing.length === 1 ? L(`Falta assinar: ${consentLabel(missing[0], lang)}`, `Not signed yet: ${consentLabel(missing[0], lang)}`) : L(`Faltam ${missing.length} consentimentos: ${missing.map((k) => consentLabel(k, lang)).join(", ")}`, `${missing.length} consents not signed: ${missing.map((k) => consentLabel(k, lang)).join(", ")}`)}<span className="notice-act">{L("Assinar…", "Sign…")}</span></button>}
             {lowRx.map((x) => <button key={x.id} className="notice info" onClick={() => setTab("rx")}><Pill />{L(`Prescrição: ${x.remaining === 1 ? "resta 1 sessão" : `restam ${x.remaining} sessões`}`, `Prescription: ${x.remaining} session${x.remaining === 1 ? "" : "s"} left`)}{x.valid_until ? L(`, válida até ${fmtDate(x.valid_until, lang)}`, `, valid until ${fmtDate(x.valid_until, lang)}`) : ""}</button>)}
           </div>
         )}
-        <div className="tabs" role="tablist" aria-label={L("Ficha do utente", "Patient file")}>
-          {allowed.map((k) => {
-            // A dot on tabs with unsaved typed work (kept while you look elsewhere; audit C2).
-            const unsaved = (k === "anamnese" && anamnesisDrafts.has(p.id)) || (k === "notes" && !!noteDrafts.get(p.id) && noteDrafts.get(p.id)!.saved !== noteJson(noteDrafts.get(p.id)!));
-            return <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{tabName[k]}{unsaved && <span className="tab-dot" aria-label={L("alterações por guardar", "unsaved changes")} />}</button>;
-          })}
-        </div>
         {!clinical && (
           <p className="small muted" style={{ marginBottom: 14, display: "flex", gap: 6, alignItems: "center" }}><Lock size={13} />{L("Só profissionais de saúde veem a informação clínica.", "Only health professionals can see clinical information.")}</p>
         )}
@@ -174,13 +192,24 @@ export default function Patients() {
         {tab === "anamnese" && <Anamnese key={p.id} pid={p.id} an={f.anamnesis ?? null} />}
         {tab === "notes" && <Notes key={p.id} pid={p.id} name={p.name} notes={f.notes ?? []} docs={f.documents ?? []} todayAppt={f.appointments.find((x) => x.status !== "cancelled" && ymd(new Date(x.starts_at)) === ymd(new Date()))?.id ?? null} />}
         {tab === "tests" && <Tests pid={p.id} tests={f.tests ?? []} />}
-        {tab === "rx" && <Prescriptions pid={p.id} name={p.name} list={f.prescriptions} docs={f.documents ?? []} />}
-        {tab === "consents" && <Consents key={p.id} f={f} />}
-        {tab === "docs" && <Documents f={f} />}
+        {view === "docs" && <DocsView tab={tab}>
+          <section id="pf-rx" aria-labelledby="pf-rx-h"><div className="foco-h"><h2 id="pf-rx-h">{L("Prescrições", "Prescriptions")}</h2></div><Prescriptions pid={p.id} name={p.name} list={f.prescriptions} docs={f.documents ?? []} /></section>
+          <section id="pf-consents" aria-labelledby="pf-consents-h"><div className="foco-h"><h2 id="pf-consents-h">{L("Consentimentos", "Consents")}</h2></div><Consents key={p.id} f={f} /></section>
+          <section id="pf-docs" aria-labelledby="pf-docs-h"><div className="foco-h"><h2 id="pf-docs-h">{L("Ficheiros", "Files")}</h2></div><Documents f={f} /></section>
+        </DocsView>}
         {tab === "pay" && <Payments pid={p.id} />}
       </div>
     </Layout>
   );
+}
+
+/** The Documentos view: scrolls to the part that was asked for (a consent notice opens Consentimentos). */
+function DocsView({ tab, children }: { tab: Tab; children: React.ReactNode }) {
+  useEffect(() => {
+    if (tab === "docs") return;
+    document.getElementById(tab === "rx" ? "pf-rx" : "pf-consents")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [tab]);
+  return <div className="pf-docs">{children}</div>;
 }
 
 /** Resumo (23 Nov 2026 overhaul): what you need before the session, read-only, each part leading to its tab.
@@ -996,20 +1025,15 @@ function Payments({ pid }: { pid: string }) {
     : L(`${pl.used_month}${pl.sessions ? ` de ${pl.sessions}` : ""} este mês · ${eur(c2e(pl.price_cents), lang)}/mês`, `${pl.used_month}${pl.sessions ? ` of ${pl.sessions}` : ""} this month · ${eur(c2e(pl.price_cents), lang)}/month`);
   return (
     <>
-      <div className="grid2" style={{ marginBottom: 18 }}>
-        <div className={`card pad ${data.due_cents ? "hl" : ""}`}>
-          <div className="small" style={{ opacity: .8 }}>{L("Em dívida", "Owed")}</div>
-          <div style={{ fontSize: "var(--fs-title)", fontWeight: 600 }} className="num">{eur(c2e(data.due_cents), lang)}</div>
-          {data.owed.slice(0, 4).map((o) => <div key={owedKey(o)} className="small" style={{ display: "flex", justifyContent: "space-between", opacity: .9 }}><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
-          {data.owed.length > 4 && <div className="small" style={{ opacity: .8 }}>+{data.owed.length - 4}</div>}
-          <button className="btn" style={{ marginTop: 10 }} onClick={() => openSheet(<RecordPayment patientId={pid} />)}><Receipt />{L("Registar pagamento…", "Record Payment…")}</button>
-        </div>
-        <div className="card pad">
-          <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}><h3 style={{ flex: 1 }}>{L("Pacotes e planos", "Packages and plans")}</h3>
-            <button className="btn sm" onClick={() => openSheet(live.length === 1 && live[0].patient_id === pid ? <ChangePlan plan={live[0]} /> : <SellPlan patientId={pid} />)}>{live.length === 1 && live[0].patient_id === pid ? <>{L("Mudar…", "Change…")}</> : <><Plus />{L("Adicionar…", "Add…")}</>}</button></div>
+      {/* Foco (3 Dec 2026): sections under green headings, no cards. */}
+      <div className="foco-h"><h2>{L("Em dívida", "Owed")}</h2><button className="linkbtn" onClick={() => openSheet(<RecordPayment patientId={pid} />)}>{L("Registar pagamento…", "Record Payment…")}</button></div>
+      <div className={`pay-due num ${data.due_cents ? "owed" : ""}`}>{eur(c2e(data.due_cents), lang)}</div>
+      {data.owed.slice(0, 4).map((o) => <div key={owedKey(o)} className="small pay-owed"><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
+      {data.owed.length > 4 && <div className="small muted">{L(`e mais ${data.owed.length - 4}`, `and ${data.owed.length - 4} more`)}</div>}
+      <div className="foco-h"><h2>{L("Pacotes e planos", "Packages and plans")}</h2><button className="linkbtn" onClick={() => openSheet(live.length === 1 && live[0].patient_id === pid ? <ChangePlan plan={live[0]} /> : <SellPlan patientId={pid} />)}>{live.length === 1 && live[0].patient_id === pid ? <>{L("Mudar…", "Change…")}</> : L("Adicionar…", "Add…")}</button></div>
           {live.length === 0 && <p className="small muted">{L("Sessão a sessão: cada sessão é paga à parte.", "Session by session: each one is paid on its own.")}</p>}
           {live.map((pl) => (
-            <div key={pl.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "6px 0", borderTop: "1px solid var(--line)" }}>
+            <div key={pl.id} className="pay-plan">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 500 }}>{planName(pl, lang)} {pl.status === "paused" && <Badge tone="warn">{planStatusLabel(pl.status, lang)}</Badge>}
                   {pl.patient_id !== pid && <Badge>{L(`de ${pl.patient_name}`, `${pl.patient_name}’s`)}</Badge>}</div>
@@ -1021,9 +1045,7 @@ function Payments({ pid }: { pid: string }) {
             </div>
           ))}
           {old.length > 0 && <p className="small muted" style={{ marginTop: 8 }}>{L(`${old.length} anterior(es): `, `${old.length} earlier: `)}{old.map((x) => `${planName(x, lang)} (${planStatusLabel(x.status, lang).toLowerCase()})`).join(", ")}</p>}
-        </div>
-      </div>
-      <h3 style={{ marginBottom: 8 }}>{L("Pagamentos", "Payments")}</h3>
+      <div className="foco-h"><h2>{L("Pagamentos", "Payments")}</h2>{data.payments.length > 0 && <span>{data.payments.length}</span>}</div>
       {data.payments.length === 0 ? <p className="small muted">{L("Ainda sem pagamentos.", "No payments yet.")}</p> : (
         <div className="rows">{data.payments.map((py) => (
           <div key={py.id} className="row" style={py.voided_at ? { opacity: .6 } : undefined}>
