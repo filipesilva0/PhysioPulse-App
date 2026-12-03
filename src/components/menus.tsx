@@ -2,7 +2,7 @@ import { CalendarClock, Check, FileText, PenLine, Receipt, X, UserX, Users, Rota
 import type { MouseEvent } from "react";
 import type { AppCtx, CtxItem } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
-import type { Appointment } from "../lib/data";
+import { canClose, type Appointment } from "../lib/data";
 import { AddAttendee, CancelAppointment, EditAppointment, RecordPayment } from "./Sheets";
 
 /** Set the status of one appointment, with Undo. */
@@ -30,8 +30,10 @@ export function apptItems(c: AppCtx, a: Appointment): CtxItem[] {
     }
     items.push("-");
     if (a.status === "booked") {
-      items.push({ label: L("Marcar como realizada", "Mark as Done"), icon: <Check />, fn: () => setStatus(c, a, "done") });
-      if (a.patient_id) items.push({ label: L("Marcar falta", "Mark as No-Show"), icon: <UserX />, fn: () => setStatus(c, a, "no_show") });
+      // Shown but dimmed before the visit (HIG: keep menus stable, disable what can't be done yet).
+      const early = !canClose(a);
+      items.push({ label: L("Marcar como realizada", "Mark as Done"), icon: <Check />, disabled: early, fn: () => setStatus(c, a, "done") });
+      if (a.patient_id) items.push({ label: L("Marcar falta", "Mark as No-Show"), icon: <UserX />, disabled: early, fn: () => setStatus(c, a, "no_show") });
     } else {
       items.push({ label: L("Voltar a marcada", "Mark as Booked"), icon: <RotateCcw />, fn: () => setStatus(c, a, "booked") });
     }

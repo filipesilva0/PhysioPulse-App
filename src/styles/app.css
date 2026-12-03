@@ -1407,3 +1407,4 @@ fieldset.radios legend { font-size: var(--fs-sub); color: var(--text2); margin-b
 /* The plan in the file header: a value with its action beside it. */
 .meta-line dd .linkbtn { margin-left: 6px; }
 .plist .plan-tag { color: var(--text2); font-size: var(--fs-cap); }
+.plist .nx .nx-ic { vertical-align: -1px; margin-right: 5px; color: var(--text3); }

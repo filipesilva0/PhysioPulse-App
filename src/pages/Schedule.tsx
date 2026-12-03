@@ -3,7 +3,7 @@ import { BellRing, Clock, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight
 import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import {
-  useApi, addDays, monday, ymd, sameDay, hm, range, fmtDate, fmtDay, weekdayShort, toneFor, kindLabel, statusLabel, blockLabel,
+  useApi, relWhen, canClose, addDays, monday, ymd, sameDay, hm, range, fmtDate, fmtDay, weekdayShort, toneFor, kindLabel, statusLabel, blockLabel,
   type Appointment, type BookingRequest, type Overlap, type RequestSlot, type RequestSuggestion, type Therapist, type Waiting,
 } from "../lib/data";
 import { Layout, SubItem } from "../components/Layout";
@@ -266,20 +266,20 @@ export function Inspector({ a, color, title }: { a: Appointment; color: string; 
           <h3 style={{ display: "flex", justifyContent: "space-between" }}>{L("Inscritos", "Attendees")}<span className="muted num">{people.length}/{a.capacity}</span></h3>
           {people.length ? people.map((p) => (
             <div key={p.patient_id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}>
-              <label className="check" style={{ flex: 1 }}><input type="checkbox" checked={!!p.attended} onChange={(e) => attend(p.patient_id, e.target.checked)} aria-label={L(`${p.name} esteve presente`, `${p.name} attended`)} />{p.name}</label>
+              <label className="check" style={{ flex: 1 }}><input type="checkbox" checked={!!p.attended} disabled={!canClose(a)} onChange={(e) => attend(p.patient_id, e.target.checked)} aria-label={L(`${p.name} esteve presente`, `${p.name} attended`)} />{p.name}</label>
               <button className="iconbtn" aria-label={L(`Remover ${p.name}`, `Remove ${p.name}`)} onClick={() => remove(p.patient_id, p.name)}><Trash2 size={13} /></button>
             </div>
           )) : <p className="small muted">{L("Ainda ninguém inscrito.", "Nobody signed up yet.")}</p>}
           {people.length < (a.capacity ?? 0) && a.status !== "cancelled" && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => openSheet(<AddAttendee appt={a} />)}><Plus size={13} />{L("Inscrever…", "Add…")}</button>}
-          <p className="small muted" style={{ marginTop: 6 }}>{L("Marque quem esteve presente.", "Tick who attended.")}</p>
+          <p className="small muted" style={{ marginTop: 6 }}>{canClose(a) ? L("Marque quem esteve presente.", "Tick who attended.") : L("Pode marcar as presenças quando a aula começar.", "You can tick attendance once the class starts.")}</p>
         </div>
       )}
       <div className="insp-sec btnrow">
         {a.patient_id && <button className="btn" onClick={() => { closeSheet(); openPatient(a.patient_id!); }}><FileText />{L("Abrir ficha", "Open File")}</button>}
         {a.status === "cancelled" ? <button className="btn" onClick={() => status("booked")}><RotateCcw />{L("Repor marcação", "Restore Appointment")}</button> : (
           <>
-            {a.kind !== "block" && a.status === "booked" && <button className="btn" onClick={() => status("done")}><Check />{L("Marcar como realizada", "Mark as Done")}</button>}
-            {a.patient_id && a.status === "booked" && <button className="btn" onClick={() => status("no_show")}><UserX />{L("Marcar falta", "Mark as No-Show")}</button>}
+            {a.kind !== "block" && a.status === "booked" && canClose(a) && <button className="btn" onClick={() => status("done")}><Check />{L("Marcar como realizada", "Mark as Done")}</button>}
+            {a.patient_id && a.status === "booked" && canClose(a) && <button className="btn" onClick={() => status("no_show")}><UserX />{L("Marcar falta", "Mark as No-Show")}</button>}
             {a.kind !== "block" && a.status !== "booked" && <button className="btn" onClick={() => status("booked")}><RotateCcw />{L("Voltar a marcada", "Mark as Booked")}</button>}
             <button className="btn" onClick={() => openSheet(<EditAppointment appt={a} />)}><CalendarClock />{L("Remarcar…", "Reschedule…")}</button>
             <button className="btn danger" onClick={() => openSheet(<CancelAppointment appt={a} />)}><X />{a.kind === "block" ? L("Remover bloqueio…", "Remove Blocked Time…") : L("Cancelar marcação…", "Cancel Appointment…")}</button>
@@ -337,7 +337,7 @@ function RequestRow({ r, onDecline, onOther }: { r: BookingRequest; onDecline: (
   const [busy, setBusy] = useState(false);
   const slot = sug?.slot ?? null;
   const looks = sug?.lookalikes ?? [];
-  const when = (x: RequestSlot) => `${fmtDate(x.starts_at, lang, { weekday: "short", day: "numeric", month: "short" })}, ${hm(x.starts_at)}`;
+  const when = (x: RequestSlot) => relWhen(x.starts_at, lang);
   const press = (x: RequestSlot, patientId?: string) => {
     setBusy(true);
     api<{ appointment_id: string; patient_id: string; patient_created: boolean }>("POST", `/booking-requests/${r.id}/book`, { starts_at: x.starts_at, ends_at: x.ends_at, therapist_id: x.therapist_id, patient_id: patientId ?? null })

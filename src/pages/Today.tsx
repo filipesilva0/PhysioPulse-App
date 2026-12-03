@@ -1,4 +1,4 @@
-import { PenLine, FileText, MoreHorizontal, CalendarPlus, Receipt, Sun, Users, Home, CircleCheck } from "lucide-react";
+import { PenLine, ClipboardList, FileText, MoreHorizontal, CalendarPlus, Receipt, Sun, Users, Home, CircleCheck } from "lucide-react";
 import { useApp, eur } from "../lib/ctx";
 import { c2e } from "../lib/money";
 import { useAttention, type AttentionItem } from "../lib/attention";
@@ -100,13 +100,15 @@ export default function Today() {
               {upNext.patient_id && (
                 <div className="nc-actions">
                   <button className="btn" onClick={() => openPatient(upNext.patient_id!)}><FileText />{L("Abrir ficha", "Open File")}</button>
-                  {me.role !== "reception" && <button className="btn pri" onClick={() => { patientNav.tab = "notes"; openPatient(upNext.patient_id!); }}><PenLine />{L("Nota de evolução", "Progress Note")}</button>}
+                  {me.role !== "reception" && (upNext.kind === "assessment"
+                    ? <button className="btn pri" onClick={() => { patientNav.tab = "anamnese"; openPatient(upNext.patient_id!); }}><ClipboardList />{L("Começar avaliação", "Start Assessment")}</button>
+                    : <button className="btn pri" onClick={() => { patientNav.tab = "notes"; openPatient(upNext.patient_id!); }}><PenLine />{L("Nota de evolução", "Progress Note")}</button>)}
                 </div>
               )}
             </div>
             {forNext.length > 0 && (
               <ul className="nc-list" aria-label={L("Antes de começar", "Before you start")}>
-                {forNext.map((t) => <li key={t.key}><button onClick={t.act}><span className="ring" aria-hidden="true" />{t.text}{t.detail && <span className="f-detail">{t.detail}</span>}</button></li>)}
+                {forNext.map((t) => <li key={t.key}><button onClick={t.act}><span className="trow-ic" aria-hidden="true">{t.icon}</span>{t.text}{t.detail && <span className="f-detail">{t.detail}</span>}</button></li>)}
               </ul>
             )}
           </section>
@@ -117,8 +119,8 @@ export default function Today() {
             <div className="foco-h"><h2>{L("Agenda", "Schedule")}</h2><button className="linkbtn" onClick={() => go("schedule")}>{L("Ver agenda", "Show Schedule")}</button></div>
             {sessions.length === 0 ? <p className="foco-quiet">{L("Nada marcado para hoje.", "Nothing booked today.")}</p> : (
               <div className="frows">
-                {later.map((x) => <Row key={x.id} x={x} />)}
-                {past.map((x) => <Row key={x.id} x={x} dim />)}
+                {/* One list in time order (HIG: predictable order); what has already happened is dimmed. */}
+                {[...later, ...past].sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((x) => <Row key={x.id} x={x} dim={past.includes(x)} />)}
                 {!later.length && !past.length && <p className="foco-quiet">{L("Mais nada marcado para hoje.", "Nothing else booked today.")}</p>}
               </div>
             )}
@@ -143,7 +145,7 @@ export function TodoRows({ items }: { items: AttentionItem[] }) {
     <div className="frows todo">
       {items.map((t) => (
         <div key={t.key} className={`trow ${t.group === "urgent" ? "urgent" : ""}`}>
-          <span className="ring" aria-hidden="true" />
+          <span className="trow-ic" aria-hidden="true">{t.icon}</span>
           <span className="f-main">{t.text}{t.detail && <span className="f-detail">{t.detail}</span>}</span>
           <button className="btn sm" onClick={t.act}>{t.verb}</button>
         </div>

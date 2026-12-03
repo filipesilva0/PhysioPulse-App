@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileDown, FileSignature, FileText, History, Lock,
+  CalendarClock, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileDown, FileSignature, FileText, History, Lock,
   MoreHorizontal, Mic, PenLine, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
 } from "lucide-react";
 import { useApp, eur, type Lang } from "../lib/ctx";
@@ -9,7 +9,7 @@ import { ChangePlan, InvoiceSheet, InvoiceViewer, SellPlan, VoidPayment } from "
 import { openMenu } from "../components/menus";
 import { api, download, isErr } from "../lib/api";
 import {
-  useApi, age, fmtDate, hm, toneFor, blockSummary, REGIONS, SYMPTOMS, RED_FLAGS, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
+  useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, REGIONS, SYMPTOMS, RED_FLAGS, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
   regionLabel, symptomLabel, consentLabel, kindLabel, statusLabel, ymd, docKindLabel, fileSize, DOC_ACCEPT, serverMade,
   type Anamnesis, type Block, type DocKind, type DocumentRow, type ConsentKind, type ConsentRow, type ConsentText, type ConsentFull, type Note, type PatientFile,
   type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
@@ -60,7 +60,7 @@ export default function Patients() {
     summary: L("Resumo", "Summary"), anamnese: L("Anamnese", "Anamnesis"), notes: L("Evolução", "Progress"), tests: L("Testes", "Tests"), rx: L("Prescrições", "Prescriptions"),
     consents: L("Consentimentos", "Consents"), docs: L("Documentos", "Documents"), pay: L("Pagamentos", "Payments"),
   };
-  const when = (iso: string) => `${fmtDate(iso, lang, { weekday: "short", day: "numeric", month: "short" })}, ${hm(iso)}`;
+  const when = (iso: string) => relWhen(iso, lang);
 
   // ── The list: every patient, searchable. Opening one shows the file (Back returns here). ──
   if (!patientId) {
@@ -89,7 +89,7 @@ export default function Patients() {
                     <button key={x.id} className="row" onClick={() => openPatient(x.id)}>
                       <Avatar name={x.name} color={toneFor(ths, x.therapist_id)} />
                       <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
-                      <span className="nx s">{x.next_at ? <>{L("Próxima", "Next")} {when(x.next_at)}</> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
+                      <span className="nx s">{x.next_at ? <span title={L("Próxima marcação", "Next appointment")}><CalendarClock size={12} aria-hidden="true" className="nx-ic" /><span className="sr-only">{L("Próxima marcação: ", "Next appointment: ")}</span>{when(x.next_at)}</span> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
                       <ChevronRight size={14} className="chev" />
                     </button>
                   ))}
@@ -134,15 +134,16 @@ export default function Patients() {
         <Head title={<span style={{ display: "flex", gap: 12, alignItems: "center" }}><Avatar name={p.name} size="md" color={toneFor(ths, p.therapist_id)} />{p.name}</span>}
           sub={<span style={{ marginLeft: 52, display: "block" }}>n.º {p.number}{a != null ? ` · ${a} ${L("anos", "years")}` : ""}{clinical && f.anamnesis?.main_complaint ? ` · ${f.anamnesis.main_complaint.split(/[.,;]/)[0]}` : ""}</span>}>
           <button className="btn" disabled={!!p.anonymised_at} onClick={() => openSheet(<NewAppointment patientId={p.id} prescriptions={f.prescriptions} />)}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button>
-          {clinical ? <button className="btn pri" onClick={() => { setTab("notes"); setTimeout(() => { const t = document.querySelector<HTMLTextAreaElement>(".main textarea"); t?.scrollIntoView({ block: "center", behavior: "smooth" }); t?.focus({ preventScroll: true }); }, 60); }}><PenLine />{L("Nota de evolução", "Progress Note")}</button>
+          {clinical && !p.anonymised_at && !f.anamnesis?.main_complaint && !f.notes?.length ? <button className="btn pri" onClick={() => setTab("anamnese")}><ClipboardList />{L("Começar avaliação", "Start Assessment")}</button>
+            : clinical ? <button className="btn pri" onClick={() => { setTab("notes"); setTimeout(() => { const t = document.querySelector<HTMLTextAreaElement>(".main textarea"); t?.scrollIntoView({ block: "center", behavior: "smooth" }); t?.focus({ preventScroll: true }); }, 60); }}><PenLine />{L("Nota de evolução", "Progress Note")}</button>
             : <button className="btn pri" onClick={() => setTab("consents")}><FileSignature />{L("Consentimentos", "Consents")}</button>}
           <PatientActions f={f} />
         </Head>
         <dl className="meta-line">
-          <div><dt>{L("Próxima", "Next")}</dt><dd>{next[0] ? `${when(next[0].starts_at)}${next.length > 1 ? L(` (+${next.length - 1})`, ` (+${next.length - 1})`) : ""}` : "—"}</dd></div>
-          {last && <div><dt>{L("Última", "Last")}</dt><dd>{fmtDate(last.starts_at, lang, { day: "numeric", month: "short" })}</dd></div>}
+          <div><dt>{L("Próxima", "Next")}</dt><dd>{next[0] ? <>{when(next[0].starts_at)}{next.length > 1 && <span className="muted">{L(` e mais ${next.length - 1}`, ` and ${next.length - 1} more`)}</span>}</> : "—"}</dd></div>
+          {last && <div><dt>{L("Última", "Last")}</dt><dd>{relDay(last.starts_at, lang)}</dd></div>}
           {f.plans && (
-            <div><dt>{L("Plano", "Plan")}</dt><dd>{own.length ? planShort(own[0], lang, L) : f.plans.length ? planShort(f.plans[0], lang, L) : L("Sessão a sessão", "Session by session")}{own.length > 1 ? ` (+${own.length - 1})` : ""}
+            <div><dt>{L("Plano", "Plan")}</dt><dd>{own.length ? planShort(own[0], lang, L) : f.plans.length ? planShort(f.plans[0], lang, L) : L("Sessão a sessão", "Session by session")}{own.length > 1 && <span className="muted">{L(` e mais ${own.length - 1}`, ` and ${own.length - 1} more`)}</span>}
               {!p.anonymised_at && <button className="linkbtn" onClick={() => openSheet(own.length === 1 ? <ChangePlan plan={own[0]} /> : <SellPlan patientId={p.id} />)}>{own.length === 1 ? L("Mudar…", "Change…") : own.length ? L("Adicionar…", "Add…") : L("Escolher…", "Choose…")}</button>}</dd></div>
           )}
           <div><dt>{L("Telemóvel", "Mobile")}</dt><dd>{p.phone || "—"}</dd></div>
@@ -196,7 +197,7 @@ function Summary({ f, clinical, go }: { f: PatientFile; clinical: boolean; go: (
   for (const t of f.tests ?? []) if (!latest.has(t.test_code)) latest.set(t.test_code, t);
   const consents = CONSENT_KINDS.map(([k]) => [k, f.consents.find((c) => c.kind === k)] as const).filter(([k, c]) => c || k === "treatment" || k === "data");
   const more = (t: Tab, label: string) => <button className="btn sm" onClick={() => go(t)}>{label}<ChevronRight size={14} /></button>;
-  const day = (iso: string) => `${fmtDate(iso, lang, { weekday: "short", day: "numeric", month: "short" })}, ${hm(iso)}`;
+  const day = (iso: string) => relWhen(iso, lang);
   return (
     <div className="sum-grid">
       {clinical && (

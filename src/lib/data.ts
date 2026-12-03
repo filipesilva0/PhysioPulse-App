@@ -192,6 +192,21 @@ export const weekdayShort = (lang: Lang) => (lang === "pt" ? ["Seg", "Ter", "Qua
 export const monday = (d: Date) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 export const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 export const sameDay = (a: Date, b: Date) => ymd(a) === ymd(b);
+/** An appointment can be marked done or missed from 15 min before it starts (the server enforces the same). */
+export const canClose = (a: { starts_at: string }) => new Date(a.starts_at).getTime() <= Date.now() + 15 * 60e3;
+/** A day said the way people say it: "Hoje", "Amanhã", "Ontem", the weekday within the coming week
+ *  ("Sexta, 4/12"), else the date ("8 dez." or "8 dez. 2027"). Never "Próxima quarta" for today. */
+export const relDay = (s: string | Date, lang: Lang, now: Date = new Date()) => {
+  const d = typeof s === "string" ? (s.length <= 10 ? fromYmd(s) : new Date(s)) : s;
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 864e5);
+  if (days === 0) return lang === "pt" ? "Hoje" : "Today";
+  if (days === 1) return lang === "pt" ? "Amanhã" : "Tomorrow";
+  if (days === -1) return lang === "pt" ? "Ontem" : "Yesterday";
+  if (days > 1 && days < 7) { const w = new Intl.DateTimeFormat(loc(lang), { weekday: "short", day: "numeric", month: "numeric" }).format(d); return w.charAt(0).toUpperCase() + w.slice(1); }
+  return new Intl.DateTimeFormat(loc(lang), d.getFullYear() === now.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" }).format(d);
+};
+/** relDay plus the time: "Hoje, 10:30", "Sexta, 4/12, 10:00". */
+export const relWhen = (iso: string, lang: Lang, now?: Date) => `${relDay(iso, lang, now)}, ${hm(iso)}`;
 /** Hours since midnight, e.g. 9.5 for 09:30 (local). */
 export const hourOf = (iso: string) => { const d = new Date(iso); return d.getHours() + d.getMinutes() / 60; };
 export const minutesBetween = (a: string, b: string) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000);

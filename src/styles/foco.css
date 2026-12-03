@@ -211,3 +211,9 @@
 .assist-float { top: 56px; left: auto; right: 12px; border-radius: 16px; background: var(--raise); }
 .toast { top: 60px; }
 @media (max-width: 1060px) { .now-card { margin-left: 0; margin-right: 0; } }
+
+/* A tratar rows (3 Dec 2026): the item's own symbol, not an empty circle that looks like a checkbox
+   but can't be ticked — these items clear themselves when the work is done. */
+.trow-ic { flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--text3); }
+.trow-ic svg.lucide { width: 15px; height: 15px; }
+.trow.urgent .trow-ic { color: var(--bad); }

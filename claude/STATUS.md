@@ -1,3 +1,12 @@
+## 2026-12-03 — Clearer dates, A tratar symbols, Começar avaliação (app 0.18.0)
+Batch 2 of the 0.16.1 critique.
+- `data.ts › relDay / relWhen`: "Hoje, 10:30", "Amanhã", "Ontem", the weekday within a week ("Sexta, 04/12"), else the date. Used in the patient list (calendar symbol instead of the word "Próxima", which read as "next Wednesday"), the file header, Resumo › Próximas marcações and booking requests. "(+3)" is now "e mais 3".
+- A tratar and the "before you start" list on Hoje show each item's own symbol instead of an empty circle that looked like a checkbox.
+- First assessments: Hoje's next-patient card and a file with no anamnesis and no notes offer **Começar avaliação** (opens Anamnese) instead of Nota de evolução.
+- Hoje's agenda is one list in time order (done ones dimmed), not upcoming first then past.
+- `data.ts › canClose`: Marcar como realizada / Marcar falta are dimmed in menus and hidden in the appointment sheet until 15 min before the start; class attendance ticks too (the server already refuses, 0.25.0).
+- **Proof:** `tsc` clean, `build:preview`, screenshots light and dark (Hoje, A tratar, Utentes, ficha). No server change.
+
 ## 2026-12-03 — Plans: choose one in Novo utente, change it in one step (app 0.17.0, server 0.25.0 — **server not installed yet**)
 Owner (critique of 0.16.1): "i cant choose a plan when creating a new patient nor alter its plan once its set there", then "fix all of that, in batches and release the updates all on your own". This is batch 1 of the critique (https://claude.ai/artifact/8Wnh69gsmEeoKHpkYhoXrg).
 - Server 0.25.0: `POST /plans/:id/change` (`money.rs › change_plan`, shared `insert_plan`): ends the old plan and starts the new one in one transaction; a package's leftover sessions move to the new package (same kind), stay on the old one, or are lost; start date within −31/+92 days; logs `plan.changed`. Patient list rows carry `plan`, the patient file carries `plans`. Appointments starting more than 15 min from now can't be marked done or missed (`schedule.rs › update`, `set_attended`).
