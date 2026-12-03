@@ -316,3 +316,24 @@
    one accent instead of the old brand teal, so the first screen matches the app behind it. */
 .login { --brand: var(--teal); }
 .login .btn.pri { color: var(--on-a); }
+
+/* Pop-up buttons show their ⌃⌄ indicator (critique 18; HIG: a pop-up button always shows it, or it reads as a
+   text field). The later `background` shorthands had wiped it out. */
+.app select.input, .sheet select.input, select.input {
+  appearance: none; -webkit-appearance: none; padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23808a87' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 9 5-5 5 5M7 15l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 10px 10px;
+}
+.insp-actions { display: flex; align-items: center; gap: 8px; }
+details.disclosure { margin-top: 26px; }
+details.disclosure > summary { cursor: default; list-style: none; display: inline-flex; align-items: center; gap: 6px; color: var(--teal-text); font-weight: 500; font-size: var(--fs-sub); padding: 4px 0; }
+details.disclosure > summary::-webkit-details-marker { display: none; }
+details.disclosure > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; margin-right: 2px; }
+details.disclosure[open] > summary::before { transform: rotate(45deg); }
+details.disclosure[open] > summary { margin-bottom: 10px; }
+.sheet-foot .sheet-lead { margin-right: auto; display: flex; gap: 6px; }
+/* Sheets come down from just under the toolbar, over a lighter dim (critique 19; HIG: a sheet belongs to its
+   window and doesn't black out the rest). */
+@media (min-width: 761px) {
+  .scrim { padding-top: 50px; background: color-mix(in srgb, var(--dim) 55%, transparent); }
+}

@@ -1,3 +1,12 @@
+## 2026-12-03 — HIG polish: Bloquear horário, appointment sheet, prices, team (app 0.20.0)
+Batch 4 of the 0.16.1 critique (HIG polish items).
+- **Bloquear horário…** is its own command (File menu, in-app menu, Agenda toolbar icon) and its own sheet; Nova marcação no longer offers "Bloqueio" as a type. File › Sell Package… is now **Add Package or Plan…**.
+- Appointment sheet: one primary button (Repor / Marcar como realizada / Abrir / Remarcar, in that order), the rest in a ⋯ menu at the leading edge (`Sheet` gained `lead` and `closeLabel`); no "N.º utente" row; "Repete" only for a series.
+- Preços e pacotes: savings are worked out against the same visits paid one by one, including the assessment (Início now shows 9 %, not a negative number).
+- Equipa: the permissions table is behind a "Ver permissões por função" disclosure; "Convites por usar" is a Foco heading.
+- Sheets open just under the toolbar over a lighter backdrop; select fields keep their chevron everywhere; ⋯ buttons say what they act on to VoiceOver ("Mais ações para o pagamento de Ana Rocha, 02/12").
+- **Proof:** `tsc` clean, `build` and `build:preview`, screenshots light and dark (Agenda sheet and its menu, Bloquear horário, Nova marcação, Preços, Equipa). No server change.
+
 ## 2026-12-03 — Foco on every page (app 0.19.0)
 Batch 3 of the 0.16.1 critique (items 5, 9–15, 17 and part of 11/12). Details: DESIGN.md › Foco everywhere.
 - New `Toolbar` slot (`Layout.tsx`, `App.tsx`): view switchers in the toolbar centre, actions at the trailing edge; `Head` (ui.tsx) is now the Foco heading and sends its buttons to the toolbar.
@@ -24,7 +33,7 @@ Owner (critique of 0.16.1): "i cant choose a plan when creating a new patient no
 - **Owner to do:** install server 0.25.0 (`sh server/make-installer.sh` → ZimaOS). Until then the app hides the plan in lists and Mudar de plano says the server needs updating.
 
 ### Next (critique batches)
-2. Dates (Hoje/Amanhã), A tratar circles, Começar avaliação, no done/missed on future visits in the UI. 3. Foco on every page. 4. HIG polish.
+Batches 2–4 done (0.18.0–0.20.0). 5. Anamnese and progress notes as sheets or read mode with Editar per section; Settings as its own window.
 
 ## 2026-12-02 — Mac app quit at launch on macOS 27 (app 0.16.1)
 Owner: "não abre no mac: quit unexpectedly" (MacBook Air M2, macOS 27.0.1). Crash report: dyld "Library not loaded: @rpath/libphysiopulse_ai.dylib … not valid for use in process: mapping process and mapped file (non-platform) have different Team IDs". The app and the AI library are ad-hoc signed (no Team ID) under the hardened runtime; macOS 27 enforces library validation for that, macOS 15 and 26 don't (the published 0.16.0 started fine on GitHub's macOS 15.8 and 26 Macs, with and without saved settings).

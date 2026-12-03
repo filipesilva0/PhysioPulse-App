@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { MoreHorizontal, BellRing, Clock, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, FileText, X, CalendarDays, Check, UserX, RotateCcw, Plus, Trash2, Sparkles, UserPlus, AlertTriangle } from "lucide-react";
-import { useApp } from "../lib/ctx";
+import { CalendarX2, MoreHorizontal, BellRing, Clock, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, FileText, X, CalendarDays, Check, UserX, RotateCcw, Plus, Trash2, Sparkles, UserPlus, AlertTriangle } from "lucide-react";
+import { useApp, type CtxItem } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import {
   useApi, relWhen, relDay, canClose, addDays, monday, ymd, sameDay, hm, range, fmtDate, fmtDay, weekdayShort, toneFor, kindLabel, statusLabel, blockLabel,
@@ -208,7 +208,7 @@ export default function Schedule() {
   );
   const toolbar = (
     <Toolbar center={<Seg label={L("Vista", "View")} value={view} onChange={setView} options={[["list", L("Lista", "List")], ["day", L("Dia", "Day")], ["week", L("Semana", "Week")], ["month", L("Mês", "Month")]]} />}
-      actions={<>{who}<button className="btn pri" onClick={newAt}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button></>} />
+      actions={<>{who}<button className="btn icon" title={L("Bloquear horário…", "Block Time…")} aria-label={L("Bloquear horário…", "Block Time…")} onClick={() => openSheet(<NewAppointment blockTime date={view === "day" ? cur : undefined} />)}><CalendarX2 /></button><button className="btn pri" onClick={newAt}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button></>} />
   );
   if (view === "list") {
     return (
@@ -359,8 +359,26 @@ export function Inspector({ a, color, title }: { a: Appointment; color: string; 
     .then(() => setPeople((l) => l.filter((p) => p.patient_id !== pid)))
     .then(() => toast(L(`${name} saiu da aula`, `${name} removed from the class`), () => { api("POST", `/appointments/${a.id}/attendees`, { patient_id: pid }).catch(() => {}); }, L("Remover da aula", "Remove from Class")))
     .catch((e) => toast(isErr(e) ? e.message : String(e)));
+  const open = a.patient_id ? { label: L("Abrir ficha", "Open File"), icon: <FileText />, fn: () => { closeSheet(); openPatient(a.patient_id!); } } : null;
+  const done = a.kind !== "block" && a.status === "booked" && canClose(a) ? { label: L("Marcar como realizada", "Mark as Done"), icon: <Check />, fn: () => status("done") } : null;
+  const restore = a.status === "cancelled" ? { label: L("Repor marcação", "Restore Appointment"), icon: <RotateCcw />, fn: () => status("booked") } : null;
+  const resched = { label: L("Remarcar…", "Reschedule…"), icon: <CalendarClock />, fn: () => openSheet(<EditAppointment appt={a} />) };
+  const primary = restore ?? done ?? open ?? (a.status !== "cancelled" ? resched : null);
+  const more: CtxItem[] = [
+    ...(open && primary !== open ? [open] : []),
+    ...(a.status !== "cancelled" ? [
+      ...(a.patient_id && a.status === "booked" ? [{ label: L("Marcar falta", "Mark as No-Show"), icon: <UserX />, disabled: !canClose(a), fn: () => status("no_show") }] : []),
+      ...(a.kind !== "block" && a.status !== "booked" ? [{ label: L("Voltar a marcada", "Mark as Booked"), icon: <RotateCcw />, fn: () => status("booked") }] : []),
+      ...(primary !== resched ? [resched] : []),
+      "-" as const,
+      { label: a.kind === "block" ? L("Remover bloqueio…", "Remove Blocked Time…") : L("Cancelar marcação…", "Cancel Appointment…"), icon: <X />, danger: true, fn: () => openSheet(<CancelAppointment appt={a} />) },
+    ] : []),
+  ];
   return (
-    <Sheet title={title} sub={`${fmtDate(a.starts_at, lang, { weekday: "long", day: "numeric", month: "long" })}, ${hm(a.starts_at)}–${hm(a.ends_at)}`}>
+    // One main action and a ⋯ menu for the rest (critique 20; HIG: one default button, like Calendar's popover).
+    <Sheet title={title} sub={`${fmtDate(a.starts_at, lang, { weekday: "long", day: "numeric", month: "long" })}, ${hm(a.starts_at)}–${hm(a.ends_at)}`}
+      action={primary?.label} onAction={() => { primary?.fn(); }} closeLabel={L("Fechar", "Close")}
+      lead={more.length > 0 && <button className="btn icon" aria-haspopup="menu" aria-label={L("Mais ações", "More Actions")} title={L("Mais ações", "More Actions")} onClick={(e) => openMenu(app, e, more)}><MoreHorizontal /></button>}>
       <div className="insp-sec">
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
           <span style={{ width: 10, height: 10, borderRadius: 3, background: color, flex: "none" }} aria-hidden="true" />
@@ -370,10 +388,9 @@ export function Inspector({ a, color, title }: { a: Appointment; color: string; 
           <dt>{L("Tipo", "Type")}</dt><dd>{kindLabel(a.kind, lang)}</dd>
           <dt>{L("Fisioterapeuta", "Therapist")}</dt><dd>{a.therapist_name ?? L("Toda a clínica", "Whole clinic")}</dd>
           <dt>{L("Duração", "Duration")}</dt><dd>{mins} min</dd>
-          <dt>{L("Repete", "Repeats")}</dt><dd>{a.series_id ? L("Semanal", "Weekly") : "—"}</dd>
-          {a.patient_number != null && <><dt>{L("N.º utente", "Patient no.")}</dt><dd className="num">{a.patient_number}</dd></>}
+          {a.series_id && <><dt>{L("Repete", "Repeats")}</dt><dd>{L("Todas as semanas", "Every week")}</dd></>}
           {a.kind === "home" && <><dt>{L("Morada", "Address")}</dt><dd>{a.address}</dd><dt>{L("Deslocação", "Travel")}</dt><dd>{a.travel_minutes} min</dd></>}
-          {a.prescription_id && <><dt>{L("Prescrição", "Prescription")}</dt><dd>{L("Conta para a prescrição", "Counts toward the prescription")}</dd></>}
+          {a.prescription_id && <><dt>{L("Prescrição", "Prescription")}</dt><dd>{L("Conta uma sessão", "Uses one session")}</dd></>}
         </dl>
       </div>
       {a.kind === "class" && (
@@ -389,18 +406,6 @@ export function Inspector({ a, color, title }: { a: Appointment; color: string; 
           <p className="small muted" style={{ marginTop: 6 }}>{canClose(a) ? L("Marque quem esteve presente.", "Tick who attended.") : L("Pode marcar as presenças quando a aula começar.", "You can tick attendance once the class starts.")}</p>
         </div>
       )}
-      <div className="insp-sec btnrow">
-        {a.patient_id && <button className="btn" onClick={() => { closeSheet(); openPatient(a.patient_id!); }}><FileText />{L("Abrir ficha", "Open File")}</button>}
-        {a.status === "cancelled" ? <button className="btn" onClick={() => status("booked")}><RotateCcw />{L("Repor marcação", "Restore Appointment")}</button> : (
-          <>
-            {a.kind !== "block" && a.status === "booked" && canClose(a) && <button className="btn" onClick={() => status("done")}><Check />{L("Marcar como realizada", "Mark as Done")}</button>}
-            {a.patient_id && a.status === "booked" && canClose(a) && <button className="btn" onClick={() => status("no_show")}><UserX />{L("Marcar falta", "Mark as No-Show")}</button>}
-            {a.kind !== "block" && a.status !== "booked" && <button className="btn" onClick={() => status("booked")}><RotateCcw />{L("Voltar a marcada", "Mark as Booked")}</button>}
-            <button className="btn" onClick={() => openSheet(<EditAppointment appt={a} />)}><CalendarClock />{L("Remarcar…", "Reschedule…")}</button>
-            <button className="btn danger" onClick={() => openSheet(<CancelAppointment appt={a} />)}><X />{a.kind === "block" ? L("Remover bloqueio…", "Remove Blocked Time…") : L("Cancelar marcação…", "Cancel Appointment…")}</button>
-          </>
-        )}
-      </div>
     </Sheet>
   );
 }

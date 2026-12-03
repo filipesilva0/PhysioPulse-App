@@ -106,7 +106,7 @@ export default function Team() {
                   ))}
                 </div>
                 {inv.data && inv.data.length > 0 && <>
-                  <h2 style={{ margin: "26px 0 10px" }}>{L("Convites por usar", "Unused invites")}</h2>
+                  <div className="foco-h"><h2>{L("Convites por usar", "Unused invites")}</h2></div>
                   <div className="rows">
                     {inv.data.map((i) => (
                       <div key={i.id} className="row">
@@ -119,7 +119,9 @@ export default function Team() {
                     ))}
                   </div>
                 </>}
-            <h2 style={{ margin: "26px 0 10px" }}>{L("Permissões por função", "Permissions by role")}</h2>
+            {/* Behind a disclosure (critique 28): the people come first; the rules are there when you want them. */}
+            <details className="disclosure">
+              <summary>{L("Ver permissões por função", "Show Permissions by Role")}</summary>
             <div className="tbl-wrap"><table>
               <thead><tr><th className="plain">{L("Área", "Area")}</th>{["owner", "therapist", "reception"].map((r) => <th key={r} className="plain">{roleName(r)}</th>)}</tr></thead>
               <tbody>{matrix.map(([a, ...v]) => (
@@ -127,6 +129,7 @@ export default function Team() {
               ))}</tbody>
             </table></div>
             <p className="small muted" style={{ marginTop: 10 }}>{L("Estas regras são verificadas no servidor, não só escondidas na aplicação.", "These rules are checked on the server, not just hidden in the app.")}</p>
+            </details>
               </>
             )}
         </div>
@@ -143,7 +146,7 @@ export default function Team() {
             <Head title={<span style={{ display: "flex", gap: 12, alignItems: "center" }}><Avatar name={person.name} color={colorFor(person.role as Role)} size="md" />{person.name}</span>}
               sub={<span style={{ marginLeft: 52, display: "block" }}>{roleName(person.role)} · {person.email}</span>}>
               {owner && actions(person as StaffRow).length > 0 && (
-                <button className="btn icon round" aria-haspopup="menu" aria-label={L("Mais ações", "More actions")} title={L("Mais ações", "More actions")} onClick={(e) => openMenu(app, e, actions(person as StaffRow))}><MoreHorizontal /></button>
+                <button className="btn icon round" aria-haspopup="menu" aria-label={L(`Mais ações para ${person.name}`, `More actions for ${person.name}`)} title={L("Mais ações", "More actions")} onClick={(e) => openMenu(app, e, actions(person as StaffRow))}><MoreHorizontal /></button>
               )}
             </Head>
             <div className="group">

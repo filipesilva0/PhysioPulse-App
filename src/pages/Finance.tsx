@@ -171,7 +171,7 @@ function PaymentsIn({ month, nav }: { month: string; nav: JSX.Element }) {
             : r.invoice_number ? <button className="linkbtn" style={{ whiteSpace: "nowrap" }} onClick={() => openSheet(<InvoiceSheet payment={r} />)}>{r.invoice_number}</button>
               : <button className="btn sm" onClick={() => openSheet(<InvoiceSheet payment={r} />)}>{L("Registar fatura…", "Add Invoice…")}</button> },
           { key: "v", label: L("Valor", "Amount"), right: true, sort: (r) => r.amount_cents, cell: (r) => <span className="amt" style={r.voided_at ? { textDecoration: "line-through", color: "var(--text3)" } : undefined}>{eur(c2e(r.amount_cents), lang)}</span> },
-          { key: "x", label: "", cell: (r) => r.voided_at ? null : <button className="btn icon sm more" aria-label={L("Mais ações", "More actions")} onClick={(e) => paymentMenu(e, r, ctx)}><MoreHorizontal /></button> },
+          { key: "x", label: "", cell: (r) => r.voided_at ? null : <button className="btn icon sm more" aria-label={L(`Mais ações para o pagamento de ${r.patient_name ?? r.description}, ${fmtDate(r.received_on, "pt", { day: "2-digit", month: "2-digit" })}`, `More actions for the payment from ${r.patient_name ?? r.description}, ${fmtDate(r.received_on, "en", { day: "2-digit", month: "2-digit" })}`)} onClick={(e) => paymentMenu(e, r, ctx)}><MoreHorizontal /></button> },
         ]} />
       )}
       <p className="small muted" style={{ marginTop: 10 }}>{L("As faturas são emitidas no programa de faturação certificado; aqui fica o número e o PDF. Os pagamentos nunca são apagados: anulam-se com um motivo.", "Invoices are issued in your certified invoicing software; the number and PDF are kept here. Payments are never deleted: they’re voided with a reason.")}</p>
@@ -204,7 +204,12 @@ function Packages() {
   const { data } = useApi<Product[]>("/products?all=true");
   const single = data?.find((p) => p.kind === "visit" && p.visit_kind === "session" && p.active)?.price_cents ?? 2000;
   const classOne = data?.find((p) => p.kind === "visit" && p.visit_kind === "class" && p.active)?.price_cents ?? 1000;
+  const assess = data?.find((p) => p.kind === "visit" && p.visit_kind === "assessment" && p.active)?.price_cents ?? single;
   const per = (r: Product) => (r.sessions && r.kind !== "visit" ? r.price_cents / r.sessions : null);
+  /** What the same visits cost one by one: a bundle that includes the assessment counts it at the assessment's
+   *  price (critique 25: "Início" is 100 € for what costs 110 € separately, a 9 % saving, not "none"). */
+  const separately = (r: Product) => !r.sessions ? null : r.applies_to === "class" ? r.sessions * classOne
+    : r.includes_assessment ? assess + (r.sessions - 1) * single : r.sessions * single;
   return (
     <>
       <Head title={L("Preços e pacotes", "Prices and Packages")} sub={L("Quem já comprou um pacote mantém o preço que pagou.", "People who already bought a package keep the price they paid.")}>
@@ -216,8 +221,8 @@ function Packages() {
           { key: "p", label: L("Preço", "Price"), right: true, sort: (r) => r.price_cents, cell: (r) => <span className="amt">{eur(c2e(r.price_cents), lang)}{r.kind === "monthly" ? L("/mês", "/month") : ""}</span> },
           { key: "ps", label: L("Por sessão", "Per session"), right: true, cell: (r) => per(r) !== null ? <span className="num">{eur(Math.round(per(r)!) / 100, lang)}</span> : <span className="muted">—</span> },
           { key: "s", label: L("Poupança", "Saving"), right: true, cell: (r) => {
-            const p = per(r); if (p === null) return <span className="muted">—</span>;
-            const saving = 1 - p / (r.applies_to === "class" ? classOne : single);
+            const full = r.kind !== "visit" ? separately(r) : null; if (full === null) return <span className="muted">—</span>;
+            const saving = 1 - r.price_cents / full;
             return saving > 0.005 ? <Badge tone="ok">{Math.round(saving * 100)}%</Badge> : <Badge tone="warn">{L("Nenhuma", "None")}</Badge>;
           } },
           { key: "iva", label: L("IVA", "VAT"), sort: (r) => Number(r.vat_exempt), cell: (r) => r.vat_exempt ? <span className="muted">{L("Isento", "Exempt")}</span> : <Badge tone="warn">23 %</Badge> },
@@ -225,7 +230,7 @@ function Packages() {
           { key: "x", label: "", cell: (r) => <button className="btn icon sm more" aria-label={L(`Editar ${productName(r, lang)}`, `Edit ${productName(r, lang)}`)} onClick={() => openSheet(<ProductSheet product={r} />)}><Pencil /></button> },
         ]} />
       )}
-      <p className="small muted" style={{ marginTop: 10 }}>{L(`Poupança calculada contra a sessão a ${eur(c2e(single), lang)} e a aula a ${eur(c2e(classOne), lang)}.`, `Savings are against the ${eur(c2e(single), lang)} single session and the ${eur(c2e(classOne), lang)} drop-in class.`)}</p>
+      <p className="small muted" style={{ marginTop: 10 }}>{L(`Poupança: o preço contra as mesmas visitas pagas uma a uma (sessão ${eur(c2e(single), lang)}, avaliação ${eur(c2e(assess), lang)}, aula ${eur(c2e(classOne), lang)}).`, `Saving: the price against the same visits paid one by one (session ${eur(c2e(single), lang)}, assessment ${eur(c2e(assess), lang)}, class ${eur(c2e(classOne), lang)}).`)}</p>
       <p className="small muted" style={{ marginTop: 4 }}>{L("Isento: fisioterapia com fim terapêutico (art. 9.º, n.º 1 do CIVA). As aulas começam com IVA a 23 %; marque como isenta uma aula terapêutica dada por fisioterapeuta, como o Pilates clínico. Confirme com o contabilista.",
         "Exempt: therapeutic physiotherapy (art. 9(1) CIVA). Classes start at 23 % VAT; mark a class exempt when it's therapeutic and given by a physiotherapist, such as clinical Pilates. Check with your accountant.")}</p>
     </>
@@ -261,7 +266,7 @@ function Expenses({ month, nav }: { month: string; nav: JSX.Element }) {
           { key: "c", label: L("Categoria", "Category"), sort: (r) => categoryLabel(r.category, lang), cell: (r) => categoryLabel(r.category, lang) },
           { key: "f", label: L("Talão", "Receipt"), sort: (r) => (r.file_id ? 1 : 0), cell: (r) => r.file_id ? <Badge tone="ok"><FileText size={11} />{L("Anexado", "Attached")}</Badge> : <span className="muted">—</span> },
           { key: "v", label: L("Valor", "Amount"), right: true, sort: (r) => r.amount_cents, cell: (r) => <span className="amt">{eur(c2e(r.amount_cents), lang)}</span> },
-          { key: "x", label: "", cell: (r) => r.closed ? <Lock size={14} aria-label={L("Mês fechado", "Month closed")} className="muted" /> : <button className="btn icon sm more" aria-label={L("Mais ações", "More actions")} onClick={(e) => more(e, r)}><MoreHorizontal /></button> },
+          { key: "x", label: "", cell: (r) => r.closed ? <Lock size={14} aria-label={L("Mês fechado", "Month closed")} className="muted" /> : <button className="btn icon sm more" aria-label={L(`Mais ações para a despesa ${r.supplier || r.description}`, `More actions for the expense ${r.supplier || r.description}`)} onClick={(e) => more(e, r)}><MoreHorizontal /></button> },
         ]} />
       )}
     </>

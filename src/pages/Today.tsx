@@ -70,7 +70,7 @@ export default function Today() {
           {st === "past" && <Badge>{L("Por fechar", "Not marked")}</Badge>}
         </span>
         <span className="f-who">{st === "done" && <span className="f-state">{statusLabel("done", lang)}</span>}<i style={{ background: toneFor(ths, x.therapist_id) }} aria-hidden="true" />{x.therapist_name}</span>
-        <button className="btn icon sm more" aria-label={L("Mais ações", "More actions")} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); openMenu(app, e, apptItems(app, x)); }}><MoreHorizontal /></button>
+        <button className="btn icon sm more" aria-label={L(`Mais ações para ${title(x)}, ${hm(x.starts_at)}`, `More actions for ${title(x)}, ${hm(x.starts_at)}`)} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); openMenu(app, e, apptItems(app, x)); }}><MoreHorizontal /></button>
       </div>
     );
   };

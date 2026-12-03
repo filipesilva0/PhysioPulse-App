@@ -33,9 +33,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     let file = SubmenuBuilder::new(app, "File")
         .item(&item(app, "new_appointment", "New Appointment…", Some("CmdOrCtrl+N"))?)
+        .item(&item(app, "block_time", "Block Time…", None)?)
         .item(&item(app, "new_patient", "New Patient…", Some("CmdOrCtrl+Shift+N"))?)
         .item(&item(app, "record_payment", "Record Payment…", Some("CmdOrCtrl+Shift+P"))?)
-        .item(&item(app, "sell_plan", "Sell Package…", None)?)
+        .item(&item(app, "sell_plan", "Add Package or Plan…", None)?)
         .item(&item(app, "new_expense", "New Expense…", None)?)
         .separator()
         .item(&item(app, "export_record", "Export Clinical Record…", None)?)

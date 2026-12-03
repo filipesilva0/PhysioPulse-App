@@ -250,6 +250,7 @@ export default function App() {
     const owner = role === "owner";
     switch (id) {
       case "new_appointment": return setSheet(<NewAppointment />);
+      case "block_time": return setSheet(<NewAppointment blockTime />);
       case "new_patient": return setSheet(<NewPatient />);
       case "record_payment": return setSheet(<RecordPayment patientId={page === "patients" ? patientId : undefined} />);
       case "sell_plan": return setSheet(<SellPlan patientId={page === "patients" ? patientId : undefined} />);
@@ -445,9 +446,10 @@ export default function App() {
     ] },
     file: { label: L("Ficheiro", "File"), items: [
       { id: "new_appointment", label: L("Nova marcação…", "New Appointment…"), key: ks("⌘N", "Ctrl+N") },
+      { id: "block_time", label: L("Bloquear horário…", "Block Time…") },
       { id: "new_patient", label: L("Novo utente…", "New Patient…"), key: ks("⇧⌘N", "Ctrl+Shift+N") },
       { id: "record_payment", label: L("Registar pagamento…", "Record Payment…"), key: ks("⇧⌘P", "Ctrl+Shift+P") },
-      { id: "sell_plan", label: L("Vender pacote…", "Sell Package…") },
+      { id: "sell_plan", label: L("Adicionar pacote ou plano…", "Add Package or Plan…") },
       ...(owner ? [{ id: "new_expense", label: L("Nova despesa…", "New Expense…") }] : []),
       ...(role !== "reception" ? ["-" as const,
         { id: "export_record", label: L("Exportar processo clínico…", "Export Clinical Record…") },

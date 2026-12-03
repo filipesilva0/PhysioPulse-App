@@ -35,14 +35,16 @@ const iso = (date: string, time: string) => new Date(`${date}T${time}`).toISOStr
 
 /** Book a session, assessment, class, home visit or blocked time; optionally a weekly series.
  *  `request` turns it into accepting an online booking request. */
-export function NewAppointment({ patientId, prescriptions, date, request, therapistId }: { patientId?: string; prescriptions?: Prescription[]; date?: Date; request?: BookingRequest;
+export function NewAppointment({ patientId, prescriptions, date, request, therapistId, blockTime }: { patientId?: string; prescriptions?: Prescription[]; date?: Date; request?: BookingRequest;
+  /** Bloquear horário… (its own command since 0.20: blocking time isn't a kind of appointment). */
+  blockTime?: boolean;
   /** Booked by clicking a therapist's column in the Schedule: keep that therapist even after choosing the patient. */
   therapistId?: string }) {
   const { L, lang, toast, me, role } = useApp();
   const { data: ths } = useApi<Therapist[]>("/therapists");
   const [prow, setProw] = useState<PatientRow | null>(null);
   const start = request ? new Date(request.preferred_at) : date ?? (() => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return d; })();
-  const [kind, setKind] = useState<ApptKind>(request?.service === "assessment" ? "assessment" : request?.service === "home" ? "home" : "session");
+  const [kind, setKind] = useState<ApptKind>(blockTime ? "block" : request?.service === "assessment" ? "assessment" : request?.service === "home" ? "home" : "session");
   const [pid, setPid] = useState(patientId ?? request?.patient_id ?? "");
   const [th, setTh] = useState(therapistId ?? "");
   const [day, setDay] = useState(ymd(start));
@@ -97,12 +99,12 @@ export function NewAppointment({ patientId, prescriptions, date, request, therap
   };
   const days = weekdayShort(lang);
   return (
-    <Sheet title={request ? L("Aceitar pedido", "Accept Request") : L("Nova marcação", "New Appointment")} sub={request ? `${request.name}${request.message ? ` — ${request.message}` : ""}` : undefined}
-      action={clash ? L("Marcar mesmo assim", "Book Anyway") : request ? L("Aceitar e marcar", "Accept and Book") : L("Marcar", "Book")} onAction={submit} disabled={!ready}>
-      {!request && (
+    <Sheet title={blockTime ? L("Bloquear horário", "Block Time") : request ? L("Aceitar pedido", "Accept Request") : L("Nova marcação", "New Appointment")} sub={request ? `${request.name}${request.message ? ` — ${request.message}` : ""}` : undefined}
+      action={clash ? L("Marcar mesmo assim", "Book Anyway") : blockTime ? L("Bloquear", "Block") : request ? L("Aceitar e marcar", "Accept and Book") : L("Marcar", "Book")} onAction={submit} disabled={!ready}>
+      {!request && !blockTime && (
         <div style={{ marginBottom: 14, overflowX: "auto" }}>
           <Seg label={L("Tipo", "Type")} value={kind} onChange={setKind}
-            options={[["session", L("Sessão", "Session")], ["assessment", L("Avaliação", "Assessment")], ["class", L("Aula", "Class")], ["home", L("Domicílio", "Home Visit")], ["block", L("Bloquear", "Block Time")]]} />
+            options={[["session", L("Sessão", "Session")], ["assessment", L("Avaliação", "Assessment")], ["class", L("Aula", "Class")], ["home", L("Domicílio", "Home Visit")]]} />
         </div>
       )}
       {kind === "block" ? (

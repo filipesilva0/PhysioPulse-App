@@ -234,8 +234,10 @@ export function HoldButton({ label, onDone, disabled, wide = true, className = "
 /** Sheet: modal to the window, Cancel + one action, Esc cancels.
  *  onAction may be async: the sheet stays open (button busy) until it finishes, closes on success,
  *  and shows the server's message inline if it fails. Return false to keep the sheet open. */
-export function Sheet({ title, sub, children, action, onAction, wide, destructive, disabled, hold }: {
+export function Sheet({ title, sub, children, action, onAction, wide, destructive, disabled, hold, lead, closeLabel }: {
   title: string; sub?: string; children: ReactNode; action?: string; onAction?: () => unknown; wide?: boolean; destructive?: boolean; disabled?: boolean;
+  /** Controls at the leading edge of the button row (e.g. a ⋯ menu), and another name for the close button. */
+  lead?: ReactNode; closeLabel?: string;
   /** A delete: the action button has to be held for 5 seconds (HoldButton). */
   hold?: boolean;
 }) {
@@ -263,7 +265,8 @@ export function Sheet({ title, sub, children, action, onAction, wide, destructiv
         {err && <div className="err" role="alert" style={{ marginTop: 8 }}>{err}</div>}
       </div>
       <div className="sheet-foot">
-        <button className="btn" onClick={cancelSheet}>{action ? L("Cancelar", "Cancel") : L("Fechar", "Close")}</button>
+        {lead && <div className="sheet-lead">{lead}</div>}
+        <button className="btn" onClick={cancelSheet}>{closeLabel ?? (action ? L("Cancelar", "Cancel") : L("Fechar", "Close"))}</button>
         {action && hold && <HoldButton label={action} onDone={run} disabled={disabled || busy} wide={false} />}
         {action && !hold && (
           <button className={`btn pri ${destructive ? "danger" : ""}`} disabled={disabled || busy} aria-busy={busy} onClick={run}>{action}</button>
