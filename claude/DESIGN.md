@@ -111,7 +111,15 @@ Owner: "overhaul the appearance of the app by using this image and the phone app
 - New menu command: add the id to `menus` in `App.tsx`, to `run()` in `App.tsx`, and to `src-tauri/src/menu.rs`.
 - Before calling UI work done: screenshot it in light and dark, at 1440×900 and at a narrow width.
 
-## The iPhone app (phase 5, 12 Nov 2026)
+## The iPhone app, native (3 Dec 2026) — replaces the phase 5 look below
+Owner: system navigation, native stack, native tabs, native sheets, nothing custom unless asked; touch-down feedback; dragged things follow the finger; 44 pt targets; haptics only when something happens.
+- **SwiftUI system components only:** `TabView` (Hoje · Agenda · Utentes · Definições, SF Symbols), a `NavigationStack` per tab, `List`/`Form` in the grouped style, `.sheet` for the note, recording and update steps, `.confirmationDialog` for confirmations, `.alert` for errors, `.searchable` for patients, `.swipeActions` (Realizada leading, Faltou trailing, Repor), `.refreshable`, `ContentUnavailableView` for empty states. No custom button styles (system ones highlight on touch-down). The only colour is the **Foco green accent** (`AccentColor`: #1E7F4E light, #4FD18B dark); red only for today's date in the Agenda and for red flags; orange for things running out.
+- **Large titles** on Hoje, Utentes and Definições; inline titles on pushed screens and on Agenda (its date picker sits in the title).
+- **Haptics** (`.sensoryFeedback`): success when a session is marked, a note saved or signed, a device approved, a recording reaches the server; start when a recording starts; error when a write fails. Nothing on navigation or plain taps.
+- **Text:** the system font with Dynamic Type; every string through `L(pt, en)`; Portuguese sentence case, English Title Case on buttons.
+- Sliders in notes show "—" until moved (not measured) and have a 44 pt clear button.
+
+## The iPhone app (phase 5, 12 Nov 2026) — retired 3 Dec 2026
 
 Owner: "be a little more faithful to the example images" — `references/phone-ref-home-schedule.jpg`, `phone-ref-profile.png`, `phone-ref-signup.jpg`. Styles in `src/phone/phone.css`.
 - **Monochrome**: warm grey canvas (#ECEAE6), near-white cards, near-black ink for selection and primary buttons (near-white on black in dark mode). Colour only for status (red recording, warnings) and the people's initials. No page colours on the phone.

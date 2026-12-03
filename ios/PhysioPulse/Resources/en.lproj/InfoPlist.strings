@@ -1,0 +1,4 @@
+"NSFaceIDUsageDescription" = "PhysioPulse uses Face ID to open your clinic session.";
+"NSMicrophoneUsageDescription" = "PhysioPulse uses the microphone to record sessions (sent only to the clinic server) and to dictate notes on the iPhone.";
+"NSSpeechRecognitionUsageDescription" = "Note dictation happens on the iPhone itself; the text never leaves the device.";
+"NSLocalNetworkUsageDescription" = "PhysioPulse connects to the clinic server on the local network.";

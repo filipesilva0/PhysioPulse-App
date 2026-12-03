@@ -1,0 +1,25 @@
+// PhysioPulse for iPhone — build settings shared by Debug and Release.
+// Your own Apple team goes in Config/Local.xcconfig (made by tools/setup.sh, never committed).
+
+PRODUCT_NAME = PhysioPulse
+PRODUCT_BUNDLE_IDENTIFIER = app.physiopulse.iphone
+// The app's version. Bump it with every iPhone release (claude/RELEASING.md › iPhone) and in ios/version.json.
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+
+INFOPLIST_FILE = Config/Info.plist
+GENERATE_INFOPLIST_FILE = NO
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+CODE_SIGN_STYLE = Automatic
+TARGETED_DEVICE_FAMILY = 1
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 5.0
+ENABLE_PREVIEWS = YES
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+
+#include? "Local.xcconfig"

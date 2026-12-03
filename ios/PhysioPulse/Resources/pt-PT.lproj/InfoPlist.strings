@@ -1,0 +1,4 @@
+"NSFaceIDUsageDescription" = "O PhysioPulse usa o Face ID para abrir a sua sessão da clínica.";
+"NSMicrophoneUsageDescription" = "O PhysioPulse usa o microfone para gravar sessões (enviadas só para o servidor da clínica) e para ditar notas no iPhone.";
+"NSSpeechRecognitionUsageDescription" = "O ditado das notas é feito no próprio iPhone; o texto não sai do aparelho.";
+"NSLocalNetworkUsageDescription" = "O PhysioPulse liga-se ao servidor da clínica na rede local.";

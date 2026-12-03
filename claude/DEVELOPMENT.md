@@ -147,25 +147,14 @@ The downtime page (axolotl) is at `/downtime.html` with the clinic's phone fille
 
 Restore on a new server: nothing extra — the API server re-creates the website's database login and grants at start-up (`restore.sh` uses `--no-privileges`).
 
-## iPhone app (phase 5)
+## iPhone app (native, 3 Dec 2026)
 
-The staff iPhone app is the same project built for iOS (Tauri 2 mobile). It needs a **Mac with Xcode** (free from the App Store) and the iPhone with a cable. A free Apple account is enough (owner, 11 Nov 2026); the install then stops opening after **7 days** and has to be built again from the Mac (no push notifications on a free account; the app doesn't use them).
+The staff iPhone app is a native SwiftUI project in `ios/` (it replaced the Tauri phone build of phase 5). It needs a **Mac with Xcode** and a free Apple account. The owner's steps (Portuguese and English) are in **`ios/README.md`**: Xcode account + certificate once, `git clone`, double-click `ios/Preparar iPhone.command`, ▶ in Xcode, trust the developer on the iPhone, sign in and approve the phone on a computer.
 
-**Browser preview of the phone screens:** `npm run build:preview`, then open `dist-preview/index.html?phone` (narrow the window or use the browser's device mode).
-
-**First time on the Mac:**
-1. Install Xcode, open it once and accept the licence; Xcode › Settings › Accounts › add your Apple ID (a "Personal Team" appears).
-2. `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`, `brew install cocoapods` (if `tauri ios init` asks for it).
-3. In the project folder: `npm install`, then `npm run tauri ios init` (creates `src-tauri/gen/apple`, the Xcode project; it isn't in the repository).
-4. `npm run tauri ios build -- --open` opens Xcode, or `npm run tauri ios dev --open`. In Xcode: target **PhysioPulse_iOS** › Signing & Capabilities › Team = your Personal Team; Bundle Identifier `app.physiopulse` (if Xcode says it's taken for a free account, add a suffix like `app.physiopulse.filipe` — only on the phone build). Check target › Info has *Privacy - Face ID Usage Description*, *Privacy - Microphone Usage Description* and *Required background modes: audio* (from `src-tauri/Info.ios.plist`; add them by hand if a Tauri version didn't merge them).
-5. Plug in the iPhone, choose it as the run destination, press ▶. On the iPhone: Settings › General › VPN & Device Management › your Apple ID › Trust. iOS 16+ also asks to turn on **Developer Mode** (Settings › Privacy & Security) and restart.
-6. Open PhysioPulse on the phone: server `physiopulse-clinica.duckdns.org` (on the clinic Wi-Fi `192.168.1.64:8095` also works), sign in with password and code, then approve the phone on the computer (Today alert or Settings › Devices: it shows "iPhone" and the same code as the phone). The app then asks for Face ID every time it opens.
-
-**Every week (free account):** plug the phone in and press ▶ in Xcode again (nothing is lost: the session stays in the keychain until its 30 days end).
-
-**Things to check on the first build** (STATUS.md): Face ID on reopen; Cancel stays on the lock screen; marking a session done; a patient file appears in the access log; a short recording reaches the patient's notes on the computer; then the same recording with the screen locked (if iOS stops the microphone, keep the screen on — the app already asks iOS to — or record on the room PC).
-
-**Type-checking the iOS build without a Mac** (what was done here, 12 Nov): `rustup` can't download the iOS std, so std was built from source (`RUSTC_BOOTSTRAP=1 cargo check -Zbuild-std=std,panic_abort --target aarch64-apple-ios` with the Rust `library/` sources in the toolchain's `rustlib/src`, a stand-in `xcrun`, and `CC_aarch64_apple_ios`/`AR_aarch64_apple_ios` stubs). It proves the Rust compiles for iOS, not that it links or runs.
+- **Updating / the 7 days:** double-click `ios/Atualizar iPhone.command` (`ios/tools/iphone.sh update`: git pull, `xcodebuild -allowProvisioningUpdates`, `devicectl device install`). `ios/tools/iphone.sh auto-on` adds a LaunchAgent that does it at 13:00 when there's a new version or 5 days passed.
+- **CI:** `.github/workflows/ios.yml` builds an unsigned device build and a Simulator build on `macos-latest`, then runs `ios/tools/screenshots.sh` (every screen, light and dark, invented data via `-demo`, which only exists in the Simulator). The screenshots are the run's `iphone-screenshots` artifact.
+- **Without a Mac** (Claude in the cloud): push the branch; the workflow is the compiler. Read failures from the run's job log (`gh api repos/{owner}/{repo}/actions/jobs/{id}/logs`).
+- **Checks on the first real install** (STATUS.md): Face ID on reopen and Cancel stays locked; the app switcher shows a lock, not patient data; mark a session done (haptic); a patient file appears in the access log; write and sign a note (PDF appears on the computer); dictation in Portuguese on the device; a short recording reaches the server, also with the screen locked; Atualizar iPhone over Wi-Fi.
 
 ## Conventions
 
