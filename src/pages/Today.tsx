@@ -1,4 +1,5 @@
 import { PenLine, ClipboardList, FileText, MoreHorizontal, CalendarPlus, Receipt, Sun, Users, Home, CircleCheck } from "lucide-react";
+import { ks } from "../lib/platform";
 import { useApp, eur } from "../lib/ctx";
 import { c2e } from "../lib/money";
 import { useAttention, type AttentionItem } from "../lib/attention";
@@ -68,7 +69,7 @@ export default function Today() {
           {st === "no_show" && <Badge tone="warn">{statusLabel("no_show", lang)}</Badge>}
           {st === "past" && <Badge>{L("Por fechar", "Not marked")}</Badge>}
         </span>
-        <span className="f-who"><i style={{ background: toneFor(ths, x.therapist_id) }} aria-hidden="true" />{st === "done" ? statusLabel("done", lang) : x.therapist_name}</span>
+        <span className="f-who">{st === "done" && <span className="f-state">{statusLabel("done", lang)}</span>}<i style={{ background: toneFor(ths, x.therapist_id) }} aria-hidden="true" />{x.therapist_name}</span>
         <button className="btn icon sm more" aria-label={L("Mais ações", "More actions")} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); openMenu(app, e, apptItems(app, x)); }}><MoreHorizontal /></button>
       </div>
     );
@@ -79,7 +80,8 @@ export default function Today() {
         <div className="foco-head">
           <h1><Sun className="foco-ic" aria-hidden="true" />{L("Hoje", "Today")}</h1>
           <div className="head-actions">
-            <button className="btn" onClick={() => openSheet(<RecordPayment />)}><Receipt />{L("Registar pagamento…", "Record Payment…")}</button>
+            {/* One green action per page (Foco); payments stay one click away, and in File › Record Payment… (⇧⌘P). */}
+            <button className="btn icon" title={`${L("Registar pagamento…", "Record Payment…")} (${ks("⇧⌘P", "Ctrl+Shift+P")})`} aria-label={L("Registar pagamento…", "Record Payment…")} onClick={() => openSheet(<RecordPayment />)}><Receipt /></button>
             <button className="btn pri" onClick={() => openSheet(<NewAppointment />)}><CalendarPlus />{L("Nova marcação…", "New Appointment…")}</button>
           </div>
         </div>

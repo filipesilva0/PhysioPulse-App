@@ -90,7 +90,7 @@ function Overview({ ov, owed, nav, openOwed }: { ov?: OverviewT; owed?: Owed[]; 
   const total = Object.values(ov.by_method).reduce((a, b) => a + (b ?? 0), 0);
   return (
     <>
-      <Head title={L("Resumo", "Overview")} sub={ov.closed ? L("Mês fechado: os valores já não mudam.", "Month closed: these figures won’t change.") : L("Mês aberto", "Month open")}>
+      <Head title={L("Resumo", "Overview")} sub={ov.closed ? L("Mês fechado: os valores já não mudam.", "Month closed: these figures won’t change.") : inProgress ? L("Mês em curso: os valores vão mudando até ao fim do mês.", "Month in progress: these figures change until the month ends.") : L("Ainda por fechar.", "Not closed yet.")}>
         {nav}
         <button className="btn" onClick={() => openSheet(<RecordPayment />)}><Receipt />{L("Registar pagamento…", "Record Payment…")}</button>
       </Head>
@@ -98,8 +98,8 @@ function Overview({ ov, owed, nav, openOwed }: { ov?: OverviewT; owed?: Owed[]; 
         <Fact label={L("Receita", "Revenue")} value={eur(c2e(ov.revenue_cents), lang)}
           note={sameDayDelta === null ? L(`${ov.payments} pagamento${ov.payments === 1 ? "" : "s"}${inProgress ? " até hoje" : ""}`, `${ov.payments} payment${ov.payments === 1 ? "" : "s"}${inProgress ? " so far" : ""}`) : L(`${sameDayDelta > 0 ? "+" : ""}${String(sameDayDelta).replace(".", ",")}% vs. mês anterior`, `${sameDayDelta > 0 ? "+" : ""}${sameDayDelta}% vs previous month`)} />
         <Fact label={L("Despesas e salários", "Expenses and salaries")} value={eur(c2e(ov.expenses_cents + ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)} note={L(`salários ${eur(c2e(ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)}${ov.employer_ss_cents ? " com Seg. Social" : ""}`, `salaries ${eur(c2e(ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)}${ov.employer_ss_cents ? " incl. Social Security" : ""}`)} />
-        <Fact label={L("Resultado", "Profit")} value={eur(c2e(ov.result_cents), lang)} tone={ov.result_cents < 0 ? "down" : undefined}
-          note={ov.revenue_cents > 0 && ov.result_cents >= 0 ? L(`${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% da receita`, `${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% of revenue`) : undefined} />
+        <Fact label={inProgress ? L("Resultado até hoje", "Profit so far") : L("Resultado", "Profit")} value={eur(c2e(ov.result_cents), lang)} tone={ov.result_cents < 0 && !inProgress ? "down" : undefined}
+          note={inProgress && ov.result_cents < 0 ? L("Salários e despesas entram antes de a receita do mês chegar.", "Salaries and expenses land before the month’s revenue does.") : ov.revenue_cents > 0 && ov.result_cents >= 0 ? L(`${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% da receita`, `${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% of revenue`) : undefined} />
         <Fact label={L("Por receber", "To collect")} value={eur(c2e(ov.owed_cents), lang)} note={L(`${ov.owed_patients} utente${ov.owed_patients === 1 ? "" : "s"}`, `${ov.owed_patients} patient${ov.owed_patients === 1 ? "" : "s"}`)} onClick={openOwed} />
       </div>
       <div className="grid2" style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr)" }}>

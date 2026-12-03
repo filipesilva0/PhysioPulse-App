@@ -5,7 +5,8 @@ Batch 2 of the 0.16.1 critique.
 - First assessments: Hoje's next-patient card and a file with no anamnesis and no notes offer **Começar avaliação** (opens Anamnese) instead of Nota de evolução.
 - Hoje's agenda is one list in time order (done ones dimmed), not upcoming first then past.
 - `data.ts › canClose`: Marcar como realizada / Marcar falta are dimmed in menus and hidden in the appointment sheet until 15 min before the start; class attendance ticks too (the server already refuses, 0.25.0).
-- **Proof:** `tsc` clean, `build:preview`, screenshots light and dark (Hoje, A tratar, Utentes, ficha). No server change.
+- Hoje: therapist dot next to the name only; Registar pagamento as an icon button. Finanças: "Mês em curso", no red result before the month ends.
+- **Proof:** `tsc` clean, `build` and `build:preview`, screenshots light and dark (Hoje, A tratar, Utentes, ficha). No server change.
 
 ## 2026-12-03 — Plans: choose one in Novo utente, change it in one step (app 0.17.0, server 0.25.0 — **server not installed yet**)
 Owner (critique of 0.16.1): "i cant choose a plan when creating a new patient nor alter its plan once its set there", then "fix all of that, in batches and release the updates all on your own". This is batch 1 of the critique (https://claude.ai/artifact/8Wnh69gsmEeoKHpkYhoXrg).
