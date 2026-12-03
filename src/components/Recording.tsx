@@ -145,7 +145,7 @@ export function Recordings({ pid, onReview }: { pid: string; onReview: (d: Recor
   const hm = (iso: string) => new Date(iso).toLocaleTimeString(lang === "pt" ? "pt-PT" : "en-GB", { hour: "2-digit", minute: "2-digit" });
   return (
     <section aria-labelledby="recs-h" style={{ marginBottom: 18 }}>
-      <h2 id="recs-h" style={{ marginBottom: 10 }}>{L("Sessões gravadas", "Recorded sessions")}</h2>
+      <div className="foco-h"><h2 id="recs-h">{L("Sessões gravadas", "Recorded sessions")}</h2><span>{rows.length}</span></div>
       <div className="rows">
         {rows.map((r) => {
           const busy = ["queued", "transcribing", "drafting"].includes(r.status);
@@ -157,7 +157,7 @@ export function Recordings({ pid, onReview }: { pid: string; onReview: (d: Recor
                 <span className="s">{busy && <span className="spin" aria-hidden />}{statusText(r, !!q.data?.speech.available, L)}
                   {" · "}{r.note_id ? L("apagada quando a nota for assinada", "deleted when the note is signed") : L(`apagada sozinha a ${day(r.delete_after)}`, `deletes itself on ${day(r.delete_after)}`)}</span>
               </span>
-              <span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <span className="rec-acts">
                 {r.status === "ready" && <button className="btn sm ai" onClick={() => review(r)} disabled={opening === r.id} aria-busy={opening === r.id}><Sparkles />{L("Rever rascunho", "Review Draft")}</button>}
                 {r.status === "failed" && <button className="btn sm" onClick={() => act(() => api("POST", `/recordings/${r.id}/retry`), L("De volta à fila", "Back in line"))}><RotateCcw />{L("Tentar de novo", "Try Again")}</button>}
                 {r.status === "recording" && r.seconds >= 10 && <button className="btn sm" onClick={() => act(() => api("POST", `/recordings/${r.id}/finish`), L("Enviada para a IA local", "Sent to the local AI"))}>{L("Usar o que foi gravado", "Use What Was Recorded")}</button>}

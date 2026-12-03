@@ -1,3 +1,10 @@
+## 2026-12-03 — Anamnese read mode, Evolução in Foco (app 0.21.0)
+Batch 5 of the 0.16.1 critique (item 16). Details: DESIGN.md › Read first, then edit.
+- Anamnese opens as a read view with **Editar** per section; the form has Cancelar and Guardar in a bar pinned to the bottom; empty or unsaved anamneses open in the form.
+- Evolução: Foco headings, the main button (Assinar nota…) at the trailing end; recorded sessions' text no longer runs under their buttons.
+- **Proof:** `tsc` clean, `build` and `build:preview`, screenshots light and dark (read view, editing a section, Cancelar, saving a red flag, a blank anamnesis, Evolução top and bottom). No server change.
+- Left as is: Settings stays a page (a separate window needs testing on the Mac first).
+
 ## 2026-12-03 — HIG polish: Bloquear horário, appointment sheet, prices, team (app 0.20.0)
 Batch 4 of the 0.16.1 critique (HIG polish items).
 - **Bloquear horário…** is its own command (File menu, in-app menu, Agenda toolbar icon) and its own sheet; Nova marcação no longer offers "Bloqueio" as a type. File › Sell Package… is now **Add Package or Plan…**.
@@ -33,7 +40,7 @@ Owner (critique of 0.16.1): "i cant choose a plan when creating a new patient no
 - **Owner to do:** install server 0.25.0 (`sh server/make-installer.sh` → ZimaOS). Until then the app hides the plan in lists and Mudar de plano says the server needs updating.
 
 ### Next (critique batches)
-Batches 2–4 done (0.18.0–0.20.0). 5. Anamnese and progress notes as sheets or read mode with Editar per section; Settings as its own window.
+Batches 2–5 done (0.18.0–0.21.0). Open: Settings as its own window.
 
 ## 2026-12-02 — Mac app quit at launch on macOS 27 (app 0.16.1)
 Owner: "não abre no mac: quit unexpectedly" (MacBook Air M2, macOS 27.0.1). Crash report: dyld "Library not loaded: @rpath/libphysiopulse_ai.dylib … not valid for use in process: mapping process and mapped file (non-platform) have different Team IDs". The app and the AI library are ad-hoc signed (no Team ID) under the hardened runtime; macOS 27 enforces library validation for that, macOS 15 and 26 don't (the published 0.16.0 started fine on GitHub's macOS 15.8 and 26 Macs, with and without saved settings).

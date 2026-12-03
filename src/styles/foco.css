@@ -337,3 +337,32 @@ details.disclosure[open] > summary { margin-bottom: 10px; }
 @media (min-width: 761px) {
   .scrim { padding-top: 50px; background: color-mix(in srgb, var(--dim) 55%, transparent); }
 }
+
+/* Anamnese: read mode reads like a document; Editar per section opens the form (critique #16). */
+.an-read > section:first-child .foco-h, .an-edit > section:first-child .foco-h { margin-top: 8px; }
+.an-dl { margin: 0; }
+.an-dl > div { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.an-dl > div:last-child { border-bottom: 0; }
+.an-dl dt { color: var(--text2); font-size: var(--fs-sub); padding-top: 1px; }
+.an-dl dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.an-note { display: block; color: var(--text2); font-size: var(--fs-sub); margin-top: 2px; }
+.an-empty { color: var(--text3); margin: 9px 0 0; }
+.an-flags { list-style: none; padding: 0; margin: 6px 0 0; }
+.an-flags li { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--bad); font-weight: 500; }
+.an-by { margin-top: 22px; }
+.an-edit .grid2 { margin-top: 10px; }
+.an-edit .foco-h { align-items: center; }
+.an-edit .region:first-of-type { margin-top: 10px; }
+.an-bar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 12px 0 14px; margin-top: 6px; background: var(--canvas); border-top: 1px solid var(--line); }
+.an-bar .grow { flex: 1; min-width: 0; }
+@media (max-width: 700px) { .an-dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.an-edit .grid2 > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+/* Evolução: the note being written, then recordings and earlier notes, under Foco headings; the main button at the trailing end. */
+.note-compose > .foco-h { margin-top: 8px; margin-bottom: 12px; align-items: center; }
+.note-compose > .foco-h select.input.sm { height: 28px; padding-top: 0; padding-bottom: 0; font-size: var(--fs-sub); }
+.note-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.note-bar .grow { flex: 1 1 0; min-width: 0; }
+.rec-row .grow { min-width: 0; }
+.rec-row .s { white-space: normal; }
+.rec-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }

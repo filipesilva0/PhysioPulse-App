@@ -23,7 +23,11 @@ Owner, after rejecting the 23 Nov teal redesign and two rounds of mock-ups (`/mn
   - **Agenda › Lista** is the first view: today and the next two weeks, day by day (big date, Hoje/Amanhã/weekday), appointments in time order with past ones dimmed, and **free time as a green row** ("Livre até às 15:00 com Ana", ≥ 60 min, from now on, inside opening hours) that books with one click. Dia/Semana/Mês in the toolbar; therapist chips next to Nova marcação. Week and Day dim past appointments; week cards show only the time.
   - **Sidebar:** the current page's sections are a group of their own after the pages, so opening or leaving a page never moves the rows above it.
   - **Settings › Geral** no longer repeats the sidebar's sections. **Sign-in** uses the Foco green.
-  - Still open: a separate Settings window; Anamnese and the progress note as sheets.
+  - Still open: a separate Settings window (see Known deviation above).
+
+- **Read first, then edit (3 Dec 2026, app 0.21.0, critique item 16):**
+  - **Anamnese** reads like a document: green headings Queixa e objetivos · Saúde · Regiões e sintomas · Sinais de alerta, each with **Editar** at the trailing edge, and label/value rows (empty fields are left out; red flags in red with a warning symbol). Editar opens the whole form scrolled to that section, with the caret at the end of its first field, and a bar pinned to the bottom with the status, **Cancelar** and **Guardar**. An empty anamnesis, or one with unsaved changes kept from before, opens straight in the form.
+  - **Evolução keeps the note in the page, not in a sheet** (Claude's call): the therapist writes while reading the earlier notes below, and a sheet would hide them; the note also autosaves as a draft. It follows the Foco rules instead: green heading "Nova nota · 2 de dezembro" with the template pop-up, a hairline over the buttons, AI tools on the leading side, Guardar rascunho and the green **Assinar nota…** at the trailing end. Sessões gravadas and Notas anteriores have green headings with their count.
 
 ## Overhaul step 2 (23 Nov 2026)
 - **Patient file opens on Resumo** (everyone; reception sees only appointments, prescriptions and consents): complaint, goals, regions and red flags (red band), the last two signed notes, next appointments, active prescriptions, each consent's state, latest test scores. Read-only; each card's button opens its tab. Built from the file the server already sent. Another page can open a file on a tab with `patientNav.tab` (`pages/Patients.tsx`).
