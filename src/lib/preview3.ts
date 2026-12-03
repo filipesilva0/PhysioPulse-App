@@ -127,6 +127,16 @@ function owed(S: PreviewState, only?: string): Owed[] {
     .sort((a, b) => a.day.localeCompare(b.day) || a.patient_name.localeCompare(b.patient_name));
 }
 
+/** Packages and plans in use by a patient (file header and summary; patient list). Same order as the server. */
+export const livePlans = (S: PreviewState, pid: string) => plans.filter((x) => (x.patient_id === pid || x.shared_with === pid) && (x.status === "active" || x.status === "paused"))
+  .map((x) => planOut(S, x)).sort((a, c) => c.starts_on.localeCompare(a.starts_on));
+export const listPlan = (S: PreviewState, pid: string) => {
+  const p = plans.filter((x) => x.patient_id === pid && (x.status === "active" || x.status === "paused"))
+    .sort((a, c) => Number(c.status === "active") - Number(a.status === "active") || Number(c.kind === "monthly") - Number(a.kind === "monthly"))[0];
+  if (!p) return null;
+  const o = planOut(S, p);
+  return { name_pt: p.name_pt, name_en: p.name_en, kind: p.kind, status: p.status, remaining: o.remaining, sessions: p.sessions, used_month: o.used_month };
+};
 const planOut = (S: PreviewState, p: PlanRow): Plan => {
   const used = usedOf(S, p.id);
   return { ...p, patient_name: S.patients.find((x) => x.id === p.patient_id)?.name ?? "", shared_with_name: p.shared_with ? S.patients.find((x) => x.id === p.shared_with)?.name ?? null : null,
@@ -264,6 +274,24 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
       for (const a of S.appts.filter((x) => x.patient_id === id && x.status === "done" && !x.plan_id && (x.charge_cents ?? 0) > 0 && !x.charge_waived && ["session", "assessment"].includes(x.kind) && ymd(new Date(x.starts_at)) >= start && !paidFor(x.id, id)).sort((a2, c) => a2.starts_at.localeCompare(c.starts_at)))
         if (pickPlan(S, id, "session", ymd(new Date(a.starts_at)), a.kind, a.id, pl.id)) { a.plan_id = pl.id; a.charge_cents = null; attached++; }
       S.audit("plan.sold", id); return { id: pl.id, attached };
+    }
+    case "POST /plans/:id/change": {
+      const old = plans.find((x) => x.id === id) ?? fail(404, "Not found");
+      if (old.status !== "active" && old.status !== "paused") fail(409, m("Este plano já terminou.", "This plan has already ended."));
+      const pr = products.find((x) => x.id === b.product_id && x.kind !== "visit" && x.active) ?? fail(400, m("Escolha um pacote ou plano mensal.", "Choose a package or monthly plan."));
+      const start = str(b.starts_on) || today(); const sd = new Date(start + "T12:00:00");
+      if (Math.abs(sd.getTime() - Date.now()) > 92 * 864e5) fail(400, m("Escolha uma data de início entre o último mês e os próximos três meses.", "Choose a start date within the last month or the next three months."));
+      if (b.keep_old && old.kind !== "pack") fail(400, m("Só um pacote pode continuar ao lado do novo plano.", "Only a package can be kept alongside the new plan."));
+      const left = old.kind === "pack" && old.sessions != null ? Math.max(0, old.sessions - usedOf(S, old.id)) : 0;
+      const carry = !!b.carry && old.kind === "pack" && pr.kind === "pack" && old.applies_to === pr.applies_to && pr.sessions != null && left > 0;
+      const keep = !!b.keep_old && !carry;
+      if (!keep) { old.status = "ended"; const e = ymd(addDays(sd, -1)); old.ended_on = e < old.starts_on ? old.starts_on : e; }
+      const pl: PlanRow = { id: uid(), patient_id: old.patient_id, product_id: pr.id, kind: pr.kind as "pack", applies_to: pr.applies_to, name_pt: pr.name_pt, name_en: pr.name_en, price_cents: pr.price_cents,
+        sessions: pr.sessions != null && carry ? pr.sessions + left : pr.sessions, instalments: pr.instalments, shareable: pr.shareable, shared_with: pr.shareable ? old.shared_with : null, starts_on: start,
+        expires_on: pr.kind === "pack" && pr.valid_months ? ymd(addDays(new Date(sd.getFullYear(), sd.getMonth() + pr.valid_months, sd.getDate()), -1)) : null,
+        status: "active", ended_on: null, note: carry ? `Inclui ${left} ${left === 1 ? "sessão" : "sessões"} do ${old.name_pt}.` : "", skipped: [], includes_assessment: pr.includes_assessment };
+      plans.push(pl);
+      S.audit("plan.changed", old.patient_id); return { id: pl.id, carried: carry ? left : 0, kept_old: keep };
     }
     case "PATCH /plans/:id": {
       const pl = plans.find((x) => x.id === id) ?? fail(404, "Not found");

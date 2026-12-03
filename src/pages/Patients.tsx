@@ -3,9 +3,9 @@ import {
   CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileDown, FileSignature, FileText, History, Lock,
   MoreHorizontal, Mic, PenLine, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
 } from "lucide-react";
-import { useApp, eur } from "../lib/ctx";
+import { useApp, eur, type Lang } from "../lib/ctx";
 import { c2e, methodLabel, owedKey, owedLabel, planName, planStatusLabel, type Payment, type PatientMoney, type Plan } from "../lib/money";
-import { InvoiceSheet, InvoiceViewer, SellPlan, VoidPayment } from "../components/MoneySheets";
+import { ChangePlan, InvoiceSheet, InvoiceViewer, SellPlan, VoidPayment } from "../components/MoneySheets";
 import { openMenu } from "../components/menus";
 import { api, download, isErr } from "../lib/api";
 import {
@@ -88,7 +88,7 @@ export default function Patients() {
                   {rows.map((x) => (
                     <button key={x.id} className="row" onClick={() => openPatient(x.id)}>
                       <Avatar name={x.name} color={toneFor(ths, x.therapist_id)} />
-                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}</span></span>
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
                       <span className="nx s">{x.next_at ? <>{L("Próxima", "Next")} {when(x.next_at)}</> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
                       <ChevronRight size={14} className="chev" />
                     </button>
@@ -124,6 +124,7 @@ export default function Patients() {
   const next = f.appointments.filter((x) => x.status === "booked" && x.starts_at > now).reverse();
   const last = f.appointments.find((x) => x.status === "done");
   const missing = (["treatment", "data"] as ConsentKind[]).filter((k) => !f.consents.some((c) => c.kind === k && c.state !== "revoked" && c.state !== "expired" && (k !== "treatment" || c.granted)));
+  const own = (f.plans ?? []).filter((x) => x.patient_id === p.id);
   const lowRx = f.prescriptions.filter((x) => x.remaining > 0 && (x.remaining <= 2 || (x.valid_until && x.valid_until <= ymd(new Date(Date.now() + 14 * 864e5)))));
 
   return (
@@ -140,6 +141,10 @@ export default function Patients() {
         <dl className="meta-line">
           <div><dt>{L("Próxima", "Next")}</dt><dd>{next[0] ? `${when(next[0].starts_at)}${next.length > 1 ? L(` (+${next.length - 1})`, ` (+${next.length - 1})`) : ""}` : "—"}</dd></div>
           {last && <div><dt>{L("Última", "Last")}</dt><dd>{fmtDate(last.starts_at, lang, { day: "numeric", month: "short" })}</dd></div>}
+          {f.plans && (
+            <div><dt>{L("Plano", "Plan")}</dt><dd>{own.length ? planShort(own[0], lang, L) : f.plans.length ? planShort(f.plans[0], lang, L) : L("Sessão a sessão", "Session by session")}{own.length > 1 ? ` (+${own.length - 1})` : ""}
+              {!p.anonymised_at && <button className="linkbtn" onClick={() => openSheet(own.length === 1 ? <ChangePlan plan={own[0]} /> : <SellPlan patientId={p.id} />)}>{own.length === 1 ? L("Mudar…", "Change…") : own.length ? L("Adicionar…", "Add…") : L("Escolher…", "Choose…")}</button>}</dd></div>
+          )}
           <div><dt>{L("Telemóvel", "Mobile")}</dt><dd>{p.phone || "—"}</dd></div>
           {p.email && <div><dt>Email</dt><dd>{p.email}</dd></div>}
           <div><dt>NIF</dt><dd>{p.nif || "—"}</dd></div>
@@ -224,6 +229,13 @@ function Summary({ f, clinical, go }: { f: PatientFile; clinical: boolean; go: (
         {upcoming.length ? <ul className="sum-list">{upcoming.map((x) => <li key={x.id}><span className="num">{day(x.starts_at)}</span><span className="muted">{x.therapist_name ?? ""}</span></li>)}</ul>
           : <p className="muted">{L("Nada marcado.", "Nothing booked.")}</p>}
       </section>
+      {f.plans && (
+        <section className="tile" aria-label={L("Plano", "Plan")}>
+          <div className="tile-head"><h2>{L("Plano", "Plan")}</h2>{more("pay", L("Pagamentos", "Payments"))}</div>
+          {f.plans.length ? <ul className="sum-list">{f.plans.map((x) => <li key={x.id}><span>{planName(x, lang)}{x.patient_id !== f.patient.id ? L(` (de ${x.patient_name})`, ` (${x.patient_name}’s)`) : ""}</span><span className={x.kind === "pack" && (x.remaining ?? 0) <= 2 ? "warn-text" : "muted"}>{planLeft(x, lang, L)}</span></li>)}</ul>
+            : <p className="muted">{L("Sessão a sessão: cada sessão é paga à parte.", "Session by session: each one is paid on its own.")}</p>}
+        </section>
+      )}
       <section className="tile" aria-label={L("Prescrições", "Prescriptions")}>
         <div className="tile-head"><h2>{L("Prescrições", "Prescriptions")}</h2>{more("rx", L("Ver", "View"))}</div>
         {rx.length ? <ul className="sum-list">{rx.map((x) => <li key={x.id}><span>{x.payer || x.doctor}</span><span className={x.remaining <= 2 ? "warn-text" : "muted"}>{L(x.remaining === 1 ? "resta 1 sessão" : `restam ${x.remaining}`, `${x.remaining} left`)}</span></li>)}</ul>
@@ -966,9 +978,11 @@ function Payments({ pid }: { pid: string }) {
   const old = data.plans.filter((x) => x.status === "ended" || x.status === "cancelled");
   const planAct = (pl: Plan, status: Plan["status"], done: string) => api("PATCH", `/plans/${pl.id}`, { status }).then(() => toast(done)).catch((x) => toast(isErr(x) ? x.message : String(x)));
   const planMenu = (e: React.MouseEvent, pl: Plan) => openMenu(ctx, e, [
+    { label: L("Mudar de plano…", "Change Plan…"), fn: () => openSheet(<ChangePlan plan={pl} />) },
+    "-" as const,
     ...(pl.kind === "monthly" && pl.status === "active" ? [{ label: L("Pausar este mês", "Pause This Month"), fn: () => planAct(pl, "paused", L("Plano em pausa", "Plan paused")) }] : []),
     ...(pl.status === "paused" ? [{ label: L("Retomar", "Resume"), fn: () => planAct(pl, "active", L("Plano retomado", "Plan resumed")) }] : []),
-    { label: L("Terminar…", "End…"), fn: () => confirm({ title: L(`Terminar ${planName(pl, "pt")}?`, `End ${planName(pl, "en")}?`), text: pl.kind === "monthly" ? L("Deixa de ser cobrado a partir do próximo mês.", "It won’t be charged from next month.") : L("As sessões que restam deixam de poder ser usadas.", "Any sessions left can no longer be used."), action: L("Terminar", "End"), onConfirm: () => planAct(pl, "ended", L("Terminado", "Ended")) }) },
+    { label: L("Terminar…", "End…"), fn: () => confirm({ title: L(`Terminar ${planName(pl, "pt")}?`, `End ${planName(pl, "en")}?`), text: pl.kind === "monthly" ? L("Deixa de ser cobrado a partir do próximo mês.", "It won’t be charged from next month.") : L("As sessões que restam deixam de poder ser usadas. Para passar para outro pacote sem as perder, use Mudar de plano.", "Any sessions left can no longer be used. To move to another package without losing them, use Change Plan."), action: L("Terminar", "End"), onConfirm: () => planAct(pl, "ended", L("Terminado", "Ended")) }) },
     ...(pl.used === 0 && pl.paid_cents === 0 ? ["-" as const, { label: L("Anular venda…", "Cancel Sale…"), danger: true, fn: () => confirm({ title: L("Anular esta venda?", "Cancel this sale?"), text: L("Use quando foi vendido por engano. Não fica nada em dívida.", "Use this when it was sold by mistake. Nothing will be owed."), action: L("Anular venda", "Cancel Sale"), destructive: true, onConfirm: () => planAct(pl, "cancelled", L("Venda anulada", "Sale cancelled")) }) }] : []),
   ]);
   const payMenu = (e: React.MouseEvent, py: Payment) => openMenu(ctx, e, [
@@ -991,8 +1005,8 @@ function Payments({ pid }: { pid: string }) {
         </div>
         <div className="card pad">
           <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}><h3 style={{ flex: 1 }}>{L("Pacotes e planos", "Packages and plans")}</h3>
-            <button className="btn sm" onClick={() => openSheet(<SellPlan patientId={pid} />)}><Plus />{L("Vender…", "Sell…")}</button></div>
-          {live.length === 0 && <p className="small muted">{L("Sem pacote ativo: cada sessão é paga à parte.", "No active package: each session is paid on its own.")}</p>}
+            <button className="btn sm" onClick={() => openSheet(live.length === 1 && live[0].patient_id === pid ? <ChangePlan plan={live[0]} /> : <SellPlan patientId={pid} />)}>{live.length === 1 && live[0].patient_id === pid ? <>{L("Mudar…", "Change…")}</> : <><Plus />{L("Adicionar…", "Add…")}</>}</button></div>
+          {live.length === 0 && <p className="small muted">{L("Sessão a sessão: cada sessão é paga à parte.", "Session by session: each one is paid on its own.")}</p>}
           {live.map((pl) => (
             <div key={pl.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "6px 0", borderTop: "1px solid var(--line)" }}>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -1002,7 +1016,7 @@ function Payments({ pid }: { pid: string }) {
                 {pl.kind === "pack" && pl.sessions && <div className="bar" style={{ marginTop: 6 }} role="img" aria-label={planLine(pl)}><i style={{ width: `${(pl.used / pl.sessions) * 100}%` }} /></div>}
                 {pl.kind === "pack" && pl.paid_cents < pl.price_cents && pl.patient_id === pid && <div className="small" style={{ color: "var(--warn)", marginTop: 4 }}>{L(`Pago ${eur(c2e(pl.paid_cents), lang)} de ${eur(c2e(pl.price_cents), lang)}`, `Paid ${eur(c2e(pl.paid_cents), lang)} of ${eur(c2e(pl.price_cents), lang)}`)}</div>}
               </div>
-              {pl.patient_id === pid && <button className="btn icon sm more" aria-label={L("Mais ações", "More actions")} onClick={(e) => planMenu(e, pl)}><MoreHorizontal /></button>}
+              {pl.patient_id === pid && <button className="btn icon sm more" aria-label={L(`Mais ações para ${planName(pl, "pt")}`, `More actions for ${planName(pl, "en")}`)} onClick={(e) => planMenu(e, pl)}><MoreHorizontal /></button>}
             </div>
           ))}
           {old.length > 0 && <p className="small muted" style={{ marginTop: 8 }}>{L(`${old.length} anterior(es): `, `${old.length} earlier: `)}{old.map((x) => `${planName(x, lang)} (${planStatusLabel(x.status, lang).toLowerCase()})`).join(", ")}</p>}
@@ -1019,10 +1033,21 @@ function Payments({ pid }: { pid: string }) {
               ? <button className="badge-btn" onClick={() => openSheet(<InvoiceViewer payment={py} />)} aria-label={L(`Ver fatura ${py.invoice_number}`, `View invoice ${py.invoice_number}`)}><Badge tone="ok"><FileText size={11} />{py.invoice_number}</Badge></button>
               : <Badge tone="ok">{py.invoice_number}</Badge>) : <Badge tone="warn">{L("Sem fatura", "Not invoiced")}</Badge>)}
             <span className="amt" style={{ width: 80, textAlign: "right" }}>{eur(c2e(py.amount_cents), lang)}</span>
-            {!py.voided_at ? <button className="btn icon sm more" aria-label={L("Mais ações", "More actions")} onClick={(e) => payMenu(e, py)}><MoreHorizontal /></button> : <span style={{ width: 28 }} />}
+            {!py.voided_at ? <button className="btn icon sm more" aria-label={L(`Mais ações para ${py.description}`, `More actions for ${py.description}`)} onClick={(e) => payMenu(e, py)}><MoreHorizontal /></button> : <span style={{ width: 28 }} />}
           </div>
         ))}</div>
       )}
     </>
   );
+}
+
+/** A plan in a few words: "Pacote de 10 · faltam 8", "Acompanhamento, 4 por mês · 1 de 4 este mês", "… · em pausa". */
+function planLeft(x: { kind: "pack" | "monthly"; status: string; remaining?: number | null; sessions?: number | null; used_month?: number }, lang: Lang, L: (pt: string, en: string) => string) {
+  if (x.status === "paused") return L("em pausa", "paused");
+  if (x.kind === "pack") return x.remaining == null ? "" : x.remaining === 1 ? L("falta 1", "1 left") : L(`faltam ${x.remaining}`, `${x.remaining} left`);
+  return x.used_month == null ? L("mensal", "monthly") : x.sessions ? L(`${x.used_month} de ${x.sessions} este mês`, `${x.used_month} of ${x.sessions} this month`) : L(`${x.used_month} este mês`, `${x.used_month} this month`);
+}
+function planShort(x: { name_pt: string; name_en: string; kind: "pack" | "monthly"; status: string; remaining?: number | null; sessions?: number | null; used_month?: number }, lang: Lang, L: (pt: string, en: string) => string) {
+  const left = planLeft(x, lang, L);
+  return `${lang === "pt" ? x.name_pt : x.name_en}${left ? ` · ${left}` : ""}`;
 }

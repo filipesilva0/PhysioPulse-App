@@ -307,7 +307,7 @@ pub async fn owed_all(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Valu
 // ───────── a patient's money ─────────
 
 /// `$1` one patient (owned or shared with them) or null, `$2` time zone.
-const PLANS_SQL: &str = "
+pub(crate) const PLANS_SQL: &str = "
     SELECT COALESCE(json_agg(x ORDER BY (x.status IN ('active', 'paused')) DESC, x.starts_on DESC), '[]') FROM (
       SELECT pp.id, pp.patient_id, op.name AS patient_name, pp.product_id, pp.kind, pp.applies_to, pp.name_pt, pp.name_en, pp.price_cents,
              pp.sessions, pp.instalments, pp.shareable, pp.includes_assessment, pp.shared_with, sp.name AS shared_with_name,
@@ -371,16 +371,7 @@ pub async fn sell_plan(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>
     }
     let id = Uuid::new_v4();
     let mut tx = s.pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO patient_plans (id, patient_id, product_id, kind, applies_to, name_pt, name_en, price_cents, sessions, instalments,
-                                    shareable, includes_assessment, shared_with, starts_on, expires_on, note, created_by, vat_exempt)
-         SELECT $1, $2, pr.id, pr.kind, pr.applies_to, pr.name_pt, pr.name_en, pr.price_cents, pr.sessions, pr.instalments,
-                pr.shareable, pr.includes_assessment, $4, d.s,
-                CASE WHEN pr.kind = 'pack' AND pr.valid_months IS NOT NULL THEN (d.s + make_interval(months => pr.valid_months))::date - 1 END,
-                $5, $6, pr.vat_exempt
-         FROM products pr, (SELECT COALESCE(NULLIF($3, '')::date, (now() AT TIME ZONE $7)::date) AS s) d WHERE pr.id = $8")
-        .bind(id).bind(pid).bind(r.starts_on.unwrap_or_default()).bind(r.shared_with).bind(r.note.trim()).bind(a.staff.id).bind(tz()).bind(r.product_id)
-        .execute(&mut *tx).await?;
+    insert_plan(&mut tx, id, pid, r.product_id, r.starts_on.as_deref().unwrap_or(""), r.shared_with, r.note.trim(), 0, a.staff.id).await?;
     // Backdated sale: unpaid done visits since the start date use the new credits (oldest first).
     let past: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT ap.id FROM appointments ap, patient_plans pp
@@ -401,6 +392,77 @@ pub async fn sell_plan(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>
     tx.commit().await?;
     auth::log(&s.pool, Some(a.staff.id), "plan.sold", subject(pid), &a.device, &id.to_string()).await;
     Ok(Json(json!({ "id": id, "attached": attached })))
+}
+
+/// A new patient plan from a product, starting on `starts_on` (empty = today). `extra` sessions are added to a package's
+/// credits (sessions carried over from the package it replaces).
+#[allow(clippy::too_many_arguments)]
+async fn insert_plan(tx: &mut Transaction<'_, Postgres>, id: Uuid, pid: Uuid, product: Uuid, starts_on: &str, shared_with: Option<Uuid>,
+                     note: &str, extra: i64, by: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO patient_plans (id, patient_id, product_id, kind, applies_to, name_pt, name_en, price_cents, sessions, instalments,
+                                    shareable, includes_assessment, shared_with, starts_on, expires_on, note, created_by, vat_exempt)
+         SELECT $1, $2, pr.id, pr.kind, pr.applies_to, pr.name_pt, pr.name_en, pr.price_cents,
+                CASE WHEN pr.kind = 'pack' AND pr.sessions IS NOT NULL THEN pr.sessions + $9::int ELSE pr.sessions END, pr.instalments,
+                pr.shareable, pr.includes_assessment, $4, d.s,
+                CASE WHEN pr.kind = 'pack' AND pr.valid_months IS NOT NULL THEN (d.s + make_interval(months => pr.valid_months))::date - 1 END,
+                $5, $6, pr.vat_exempt
+         FROM products pr, (SELECT COALESCE(NULLIF($3, '')::date, (now() AT TIME ZONE $7)::date) AS s) d WHERE pr.id = $8")
+        .bind(id).bind(pid).bind(starts_on).bind(shared_with).bind(note).bind(by).bind(tz()).bind(product).bind(extra as i32)
+        .execute(&mut **tx).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ChangePlan { product_id: Uuid, starts_on: Option<String>, #[serde(default)] carry: bool, #[serde(default)] keep_old: bool }
+
+/// Everyone (like selling): move a patient from one plan to another in one step (owner request, 3 Dec 2026).
+/// The old plan ends the day before the new one starts (a monthly plan is then charged up to that month), unless
+/// `keep_old` (a package kept for the sessions left). `carry` moves a package's unused sessions onto a new package.
+pub async fn change_plan(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Json(r): Json<ChangePlan>) -> ApiResult<Json<Value>> {
+    let mut tx = s.pool.begin().await?;
+    let row: Option<(Uuid, String, String, String, Option<Uuid>, Option<i32>, String, String)> = sqlx::query_as(
+        "SELECT patient_id, kind, status, applies_to, shared_with, sessions, name_pt, name_en FROM patient_plans WHERE id = $1 FOR UPDATE")
+        .bind(id).fetch_optional(&mut *tx).await?;
+    let Some((pid, kind, status, applies, shared, sessions, old_pt, _old_en)) = row else { return Err(AppError::NotFound) };
+    if !matches!(status.as_str(), "active" | "paused") {
+        return Err(AppError::Conflict("This plan has already ended."));
+    }
+    let ok: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM patients WHERE id = $1 AND anonymised_at IS NULL AND active").bind(pid).fetch_optional(&mut *tx).await?;
+    ok.ok_or(AppError::NotFound)?;
+    let p: Option<(String, bool, bool, Option<i32>, String)> = sqlx::query_as("SELECT kind, active, shareable, sessions, applies_to FROM products WHERE id = $1")
+        .bind(r.product_id).fetch_optional(&mut *tx).await?;
+    let Some((new_kind, active, new_shareable, new_sessions, new_applies)) = p else { return Err(AppError::BadRequest("Choose a package or monthly plan.")) };
+    if !active || new_kind == "visit" {
+        return Err(AppError::BadRequest("Choose a package or monthly plan."));
+    }
+    let today = today(&s).await?;
+    let start = r.starts_on.as_deref().map(str::trim).filter(|x| !x.is_empty()).unwrap_or(&today).to_string();
+    let start_ok: Option<(bool,)> = sqlx::query_as("SELECT $1::date >= ($2::date - 31) AND $1::date <= ($2::date + 92)").bind(&start).bind(&today)
+        .fetch_optional(&s.pool).await.ok().flatten();
+    if start_ok.map(|x| x.0) != Some(true) {
+        return Err(AppError::BadRequest("Choose a start date within the last month or the next three months."));
+    }
+    // Unused credits of the old package (shared or not, every use counts).
+    let used: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM appointments WHERE plan_id = $1 AND status = 'done')
+              + (SELECT count(*) FROM class_attendees WHERE plan_id = $1 AND attended)").bind(id).fetch_one(&mut *tx).await?;
+    let left = if kind == "pack" { sessions.map(|n| (n as i64 - used).max(0)).unwrap_or(0) } else { 0 };
+    let carry = r.carry && kind == "pack" && new_kind == "pack" && applies == new_applies && new_sessions.is_some() && left > 0;
+    if r.keep_old && kind != "pack" {
+        return Err(AppError::BadRequest("Only a package can be kept alongside the new plan."));
+    }
+    if !(r.keep_old && !carry) {
+        // Ends the day before the new plan starts; never before it started.
+        sqlx::query("UPDATE patient_plans SET status = 'ended', ended_on = GREATEST(starts_on, $2::date - 1) WHERE id = $1")
+            .bind(id).bind(&start).execute(&mut *tx).await?;
+    }
+    let new_id = Uuid::new_v4();
+    let note = if carry { format!("Inclui {left} {} do {old_pt}.", if left == 1 { "sessão" } else { "sessões" }) } else { String::new() };
+    insert_plan(&mut tx, new_id, pid, r.product_id, &start, if new_shareable { shared } else { None }, &note, if carry { left } else { 0 }, a.staff.id).await?;
+    tx.commit().await?;
+    auth::log(&s.pool, Some(a.staff.id), "plan.changed", subject(pid), &a.device, &format!("{id} -> {new_id}")).await;
+    Ok(Json(json!({ "id": new_id, "carried": if carry { left } else { 0 }, "kept_old": r.keep_old && !carry })))
 }
 
 /// Everyone: pause/resume a monthly plan, end a plan, cancel one sold by mistake, share it, add a note.

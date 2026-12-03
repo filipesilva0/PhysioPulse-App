@@ -138,7 +138,12 @@ r = call('PATCH', f"/appointments/{ser[5]['id']}", recep, {'scope': 'one', 'stat
 ok(call('GET', '/appointments?from=2026-01-01T00:00:00Z&to=2026-12-31T00:00:00Z', recep).status_code == 400, 'list limited to two months')
 
 # prescriptions count down when sessions are done
-call('PATCH', f'/appointments/{a1}', ther, {'status': 'done'})
+r = call('PATCH', f'/appointments/{a1}', ther, {'status': 'done'})
+ok(r.status_code == 400 and 'started' in r.json()['message'], 'a future appointment can’t be marked done')
+ok(call('PATCH', f'/appointments/{a1}', ther, {'status': 'no_show'}).status_code == 400, '…nor missed')
+past = datetime.now(LIS).replace(second=0, microsecond=0) - timedelta(hours=2)
+r = call('PATCH', f'/appointments/{a1}', ther, {'status': 'done', 'starts_at': iso(past), 'ends_at': iso(past + timedelta(minutes=45)), 'allow_overlap': True})
+ok(r.status_code == 200, 'moved to earlier today and marked done in one step')
 f = call('GET', f'/patients/{maria}', ther).json()
 ok(f['prescriptions'][0]['used'] == 1 and f['prescriptions'][0]['remaining'] == 2, 'done session counts against the prescription (2 left)')
 al = call('GET', '/alerts', ther).json()
@@ -149,7 +154,7 @@ al = call('GET', '/alerts', recep).json()
 ok(isinstance(al['prescriptions'], list) and al['worse_scores'] is None and isinstance(al['consents_missing'], list), 'reception alerts: prescriptions yes, scores no')
 
 # group class
-cl = day.replace(hour=19)
+cl = (day - timedelta(days=2)).replace(hour=19)  # yesterday: attendance is marked once the class has happened
 r = call('POST', '/appointments', ther, {'kind': 'class', 'title': 'Pilates clínico', 'starts_at': iso(cl), 'ends_at': iso(cl + timedelta(hours=1)), 'therapist_id': ther_id, 'capacity': 1})
 cls = r.json()['ids'][0]
 ok(call('POST', f'/appointments/{cls}/attendees', recep, {'patient_id': maria}).status_code == 200, 'add class attendee')

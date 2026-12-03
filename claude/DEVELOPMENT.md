@@ -39,8 +39,8 @@ npm run build && npm run build:preview        # UI builds
 cd src-tauri && cargo check                   # desktop shell
 cd server && cargo build                      # server
 python3 server/tests/e2e.py                   # 30 phase 1 API checks — needs a running server with an EMPTY database
-python3 server/tests/e2e_phase2.py            # 71 phase 2 checks — reset the database first (also needs an EMPTY one)
-PSQL_URL=postgres://… python3 server/tests/e2e_phase3.py   # 120 money checks — EMPTY database; PSQL_URL adds the trigger checks
+python3 server/tests/e2e_phase2.py            # 75 phase 2 checks — reset the database first (also needs an EMPTY one)
+PSQL_URL=postgres://… python3 server/tests/e2e_phase3.py   # 122 money checks — EMPTY database; PSQL_URL adds the trigger checks
 ARCHIVE=/tmp/arch PSQL_URL=postgres://… python3 server/tests/e2e_documents.py   # 47 document checks — EMPTY database; ARCHIVE = the server's ARCHIVE_DIR (checks the folders)
 ARCHIVE=/tmp/arch PSQL_URL=postgres://… python3 server/tests/e2e_legal.py       # 64 legal-tool checks (export, anonymise, delete) — EMPTY database
 ARCHIVE=/tmp/arch LOG=server.log PSQL_URL=postgres://… python3 server/tests/e2e_consents.py   # 41 consent checks (drafts/approval, PDFs, withdrawal, export) — EMPTY database
@@ -49,6 +49,7 @@ ARCHIVE=/tmp/arch LOG=server.log PSQL_URL=postgres://… python3 server/tests/e2
 ARCHIVE=/tmp/arch LOG=server.log PSQL_URL=postgres://… python3 server/tests/e2e_clinic.py   # 69 checks: complaints log (ERS working days), delete a day, last contact, VAT flag + IVA column — EMPTY database
 ARCHIVE=/tmp/arch LOG=server.log PSQL_URL=postgres://… python3 server/tests/e2e_phase4.py   # 102 checks: note rewrite, receipt reading, reports, assistant (apply/cancel/undo/stale), hours, closures — EMPTY database; start the server with OLLAMA_URL=http://127.0.0.1:11997 (the test runs a stand-in Ollama there)
 PSQL_URL=postgres://… python3 server/tests/e2e_trusted.py   # 23 checks: code once per computer, password-only after, revocation, 30-day expiry — EMPTY database
+PSQL_URL=postgres://… python3 server/tests/e2e_plans.py   # 30 checks: change plan (carry/keep/lose sessions, dates, roles), plan in list and file, no done/missed before the visit — EMPTY database
 mkdir -p /tmp/ctl && CONTROL=/tmp/ctl LOG=server.log python3 server/tests/e2e_account.py   # 75 checks: password change/reset, recovery codes, owner resets, invites, clinic details on PDFs, unset scales, server/backup status — EMPTY database; start the server with BACKUP_CONTROL=/tmp/ctl PUBLIC_ADDRESS=100.68.180.126:8095; needs pillow (+ pdftotext for the PDF checks)
 PSQL_URL=postgres://… python3 server/tests/e2e_phaseb.py   # 37 checks: NIF check digit + no repeats, duplicates, picker paging/?id, move to another therapist, messages in Portuguese (Accept-Language) — EMPTY database
 AUDIO=/tmp/audio LOG=server.log PSQL_URL=postgres://… python3 server/tests/e2e_recording.py   # 73 checks: AI switch per person (database keeps owner on/reception off), recording in pieces (order, repeats, limits), WAV join, waiting for the AI PC, whisper + Ollama stand-ins, plain report, values that fit the blocks, plan, access log, nothing in the database/backups/log, link to a note, deletion when signed/by hand/after 30 days/with the patient/with the day, speech settings — EMPTY database; start the server with OLLAMA_URL=http://127.0.0.1:11995 WHISPER_URL=http://127.0.0.1:11996 AUDIO_DIR=/tmp/audio RECORDING_POLL_SECS=1

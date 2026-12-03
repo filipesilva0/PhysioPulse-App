@@ -5,10 +5,12 @@ import { Search, X } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { useApi, type PatientRow } from "../lib/data";
 
-export function PatientPicker({ value, onChange, exclude, label, placeholder, autoFocus, emptyLabel }: {
+export function PatientPicker({ value, onChange, onLoad, exclude, label, placeholder, autoFocus, emptyLabel }: {
   /** The chosen patient's id ("" = none). */
   value: string;
   onChange: (p: PatientRow | null) => void;
+  /** The row of a patient chosen before the sheet opened, once it has loaded (its plan, therapist…). */
+  onLoad?: (p: PatientRow) => void;
   /** Ids that can't be chosen here (e.g. already in the class). */
   exclude?: Set<string>;
   label: string;
@@ -28,7 +30,7 @@ export function PatientPicker({ value, onChange, exclude, label, placeholder, au
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 200); return () => clearTimeout(t); }, [q]);
   // A patient chosen before the sheet opened (from their file): fetch just that row for its name.
   const { data: one } = useApi<PatientRow[]>(value && picked?.id !== value ? `/patients?id=${value}` : null);
-  useEffect(() => { if (one?.[0]) setPicked(one[0]); }, [one]);
+  useEffect(() => { if (one?.[0]) { setPicked(one[0]); onLoad?.(one[0]); } }, [one]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!value) setPicked(null); }, [value]);
   const { data: found, loading } = useApi<PatientRow[]>(dq && !value ? `/patients?q=${encodeURIComponent(dq)}&limit=8` : null);
   const list = (found ?? []).filter((p) => !exclude?.has(p.id));

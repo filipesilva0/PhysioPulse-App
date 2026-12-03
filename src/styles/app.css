@@ -732,8 +732,8 @@ select.input { appearance: none; -webkit-appearance: none; padding-right: 28px;
 .legend-chip[aria-pressed="false"] i { background: none; box-shadow: inset 0 0 0 1.5px var(--c); }
 
 /* A file's key facts in one quiet line, and inline notices. */
-.meta-line { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: -4px 0 14px; font-size: var(--fs-sub); }
-.meta-line div { display: flex; gap: 6px; min-width: 0; }
+.meta-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: -4px 0 14px; font-size: var(--fs-sub); }
+.meta-line div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .meta-line dt { color: var(--text3); }
 .meta-line dd { margin: 0; font-variant-numeric: tabular-nums; }
 .notice { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: color-mix(in srgb, var(--warn) 9%, transparent); color: var(--text); padding: 7px 12px; border-radius: var(--r-sm); font-size: var(--fs-sub); text-align: left; margin-bottom: 6px; }
@@ -1391,3 +1391,19 @@ textarea.input { border-radius: var(--r-md); padding: 10px 12px; }
 .btn.dictate.working { color: var(--a); }
 @media (prefers-reduced-motion: no-preference) { .btn.dictate.listening { animation: dictate-pulse 1.4s ease-in-out infinite; } }
 @keyframes dictate-pulse { 50% { box-shadow: inset 0 0 0 1.5px var(--bad), 0 0 0 4px color-mix(in srgb, var(--bad) 18%, transparent); } }
+
+/* ───── Plans: change in one step, add without surprises (3 Dec 2026) ───── */
+.callout { display: flex; align-items: center; gap: 10px; background: var(--a-soft); border-radius: var(--r-sm); padding: 8px 10px 8px 12px; margin: 0 0 12px; font-size: var(--fs-sub); }
+.callout > span { flex: 1; min-width: 0; }
+.plan-from-to { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.plan-from-to .plan-label { font-size: var(--fs-sub); color: var(--text2); }
+.plan-card { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); min-width: 0; }
+.plan-card b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+fieldset.radios { border: 0; padding: 0; margin: 4px 0 12px; }
+fieldset.radios legend { font-size: var(--fs-sub); color: var(--text2); margin-bottom: 4px; padding: 0; }
+.plan-summary { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+.plan-summary ul { margin: 0; padding-left: 18px; font-size: var(--fs-sub); }
+.plan-summary li { margin: 3px 0; }
+/* The plan in the file header: a value with its action beside it. */
+.meta-line dd .linkbtn { margin-left: 6px; }
+.plist .plan-tag { color: var(--text2); font-size: var(--fs-cap); }

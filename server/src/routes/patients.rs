@@ -49,14 +49,24 @@ pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>
            SELECT p.id, p.number, p.name, p.birth_date, p.phone, p.email, p.active, p.therapist_id,
                   st.name AS therapist_name,
                   (SELECT min(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'booked' AND ap.starts_at > now()) AS next_at,
-                  (SELECT max(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'done') AS last_at
+                  (SELECT max(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'done') AS last_at,
+                  (SELECT json_build_object('name_pt', pp.name_pt, 'name_en', pp.name_en, 'kind', pp.kind, 'status', pp.status, 'sessions', pp.sessions,
+                          'remaining', CASE WHEN pp.kind = 'pack' THEN pp.sessions - u.used END, 'used_month', u.used_month)
+                   FROM patient_plans pp
+                   CROSS JOIN LATERAL (
+                     SELECT count(*) AS used,
+                            count(*) FILTER (WHERE date_trunc('month', z.at AT TIME ZONE $6) = date_trunc('month', now() AT TIME ZONE $6)) AS used_month
+                     FROM (SELECT ap.starts_at AS at FROM appointments ap WHERE ap.plan_id = pp.id AND ap.status = 'done'
+                           UNION ALL SELECT ap.starts_at FROM class_attendees ca JOIN appointments ap ON ap.id = ca.appointment_id WHERE ca.plan_id = pp.id AND ca.attended) z) u
+                   WHERE pp.patient_id = p.id AND pp.status IN ('active', 'paused')
+                   ORDER BY (pp.status = 'active') DESC, (pp.kind = 'monthly') DESC, pp.created_at DESC LIMIT 1) AS plan
            FROM patients p LEFT JOIN staff st ON st.id = p.therapist_id
            WHERE ($1 = '' OR lower(p.name) LIKE '%' || $1 || '%' OR p.number::text = $1
                   OR replace(COALESCE(p.phone,''), ' ', '') LIKE '%' || replace($1, ' ', '') || '%'
                   OR lower(COALESCE(p.email,'')) LIKE '%' || $1 || '%' OR COALESCE(p.nif,'') = replace($1, ' ', ''))
              AND (p.active OR $2 OR $5::uuid IS NOT NULL) AND p.deleted_at IS NULL AND ($5::uuid IS NULL OR p.id = $5)
            ORDER BY lower(p.name), p.number LIMIT $3 OFFSET $4) x")
-        .bind(&term).bind(q.include_inactive.unwrap_or(false)).bind(q.limit.unwrap_or(500).clamp(1, 2000)).bind(q.offset.unwrap_or(0).clamp(0, 1_000_000)).bind(q.id)
+        .bind(&term).bind(q.include_inactive.unwrap_or(false)).bind(q.limit.unwrap_or(500).clamp(1, 2000)).bind(q.offset.unwrap_or(0).clamp(0, 1_000_000)).bind(q.id).bind(super::schedule::tz())
         .fetch_one(&s.pool).await?;
     // The list holds names and contacts: record that it was read (never the search text).
     let n = row.0.as_array().map(|v| v.len()).unwrap_or(0);
@@ -234,6 +244,14 @@ pub async fn open_file(s: &AppState, a: &Auth, id: Uuid) -> ApiResult<Value> {
     let v = one_json(&s.pool, &sql, id).await?;
     if v.get("patient").is_none_or(Value::is_null) {
         return Err(AppError::NotFound);
+    }
+    // Packages and plans in use (everyone sees them: reception sells them). Shown in the file's header and summary.
+    let (plans,): (Value,) = sqlx::query_as(super::money::PLANS_SQL).bind(id).bind(super::schedule::tz()).fetch_one(&s.pool).await?;
+    let live: Vec<Value> = plans.as_array().cloned().unwrap_or_default().into_iter()
+        .filter(|p| matches!(p["status"].as_str(), Some("active" | "paused"))).collect();
+    let mut v = v;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("plans".into(), Value::Array(live));
     }
     auth::log(&s.pool, Some(a.staff.id), "patient.viewed", subject(id), &a.device, if full { "full" } else { "reduced" }).await;
     Ok(v)

@@ -4,10 +4,10 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { Download, FileText, Paperclip, Sparkles, X } from "lucide-react";
 import { useApp, eur } from "../lib/ctx";
 import { api, download, isErr, viewFile } from "../lib/api";
-import { useApi, ymd } from "../lib/data";
+import { fmtDate, fromYmd, useApi, ymd } from "../lib/data";
 import {
-  c2e, centsField, parseEuros, pctBp, employerSs, owedLabel, owedKey, productName, fileToBase64, METHODS, EXPENSE_METHODS, CATEGORIES,
-  type Expense, type Method, type Owed, type Payment, type PatientMoney, type Product, type SalaryRow, type ExpenseMethod,
+  c2e, centsField, parseEuros, pctBp, employerSs, owedLabel, owedKey, planName, productName, fileToBase64, METHODS, EXPENSE_METHODS, CATEGORIES,
+  type Expense, type Plan, type Method, type Owed, type Payment, type PatientMoney, type Product, type SalaryRow, type ExpenseMethod,
 } from "../lib/money";
 import { Field, Sheet, DateInput } from "./ui";
 import { PatientPicker } from "./PatientPicker";
@@ -163,47 +163,92 @@ export function RecordPayment({ patientId, appointmentId }: { patientId?: string
   );
 }
 
-/** Sell a package or monthly plan; optionally take the first payment straight away. */
+/** The price list's packages and plans as one pop-up, grouped like the price list (packages, monthly plans, classes).
+ *  `none` adds a first choice for "no plan" (each session paid on its own). */
+export function PlanSelect({ value, onChange, products, none, exclude, id, label }: {
+  value: string; onChange: (id: string) => void; products: Product[] | undefined; none?: string; exclude?: string | null; id?: string; label?: string;
+}) {
+  const { L, lang } = useApp();
+  const sellable = (products ?? []).filter((p) => p.kind !== "visit" && p.active && p.id !== exclude);
+  const groups: [string, Product[]][] = [
+    [L("Pacotes de sessões", "Session packages"), sellable.filter((p) => p.kind === "pack" && p.applies_to === "session")],
+    [L("Planos mensais", "Monthly plans"), sellable.filter((p) => p.kind === "monthly" && p.applies_to === "session")],
+    [L("Aulas de grupo", "Group classes"), sellable.filter((p) => p.applies_to === "class")],
+  ];
+  return (
+    <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} disabled={!products}>
+      {none ? <option value="">{none}</option> : <option value="" disabled>{L("Escolha…", "Choose…")}</option>}
+      {groups.filter(([, list]) => list.length).map(([g, list]) => (
+        <optgroup key={g} label={g}>
+          {list.map((p) => <option key={p.id} value={p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}{p.kind === "monthly" ? L("/mês", "/month") : ""}</option>)}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+/** One line on what a product gives: "10 sessões · válido 6 meses · 2 prestações". */
+export function productDetail(p: Product, L: (pt: string, en: string) => string) {
+  return [
+    p.sessions ? (p.kind === "monthly" ? L(`${p.sessions} por mês`, `${p.sessions} a month`) : L(`${p.sessions} ${p.applies_to === "class" ? "aulas" : "sessões"}`, `${p.sessions} ${p.applies_to === "class" ? "classes" : "sessions"}`))
+      : p.kind === "monthly" ? L("sem limite de sessões", "no session limit") : "",
+    p.includes_assessment ? L("inclui a avaliação", "includes the assessment") : "",
+    p.valid_months ? L(`válido ${p.valid_months} ${p.valid_months === 1 ? "mês" : "meses"}`, `valid ${p.valid_months} month${p.valid_months === 1 ? "" : "s"}`) : "",
+    p.instalments > 1 ? L(`${p.instalments} prestações`, `${p.instalments} instalments`) : "",
+    p.shareable ? L("partilhável com um familiar", "can be shared with family") : "",
+  ].filter(Boolean).join(" · ");
+}
+
+const planWord = (kind: Product["kind"] | Plan["kind"], L: (pt: string, en: string) => string) => (kind === "monthly" ? L("Plano", "Plan") : L("Pacote", "Package"));
+
+/** Give a patient a package or monthly plan (owner request 3 Dec 2026: "Vender…" became "Adicionar…").
+ *  Payment stays its own act: the box to record it now starts unticked, so nothing is recorded by accident.
+ *  If the patient already has a plan, the sheet says so and offers to change it instead of quietly adding a second one. */
 export function SellPlan({ patientId }: { patientId?: string }) {
-  const { L, lang, toast } = useApp();
+  const { L, lang, toast, openSheet } = useApp();
   const { data: products } = useApi<Product[]>("/products");
   const [pid, setPid] = useState(patientId ?? "");
+  const { data: money } = useApi<PatientMoney>(pid ? `/patients/${pid}/money` : null);
   const [prodId, setProdId] = useState("");
   const [start, setStart] = useState(ymd(new Date()));
   const [share, setShare] = useState("");
-  const [payNow, setPayNow] = useState(true);
+  const [payNow, setPayNow] = useState(false);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<Method>("mbway");
-  const sellable = products?.filter((p) => p.kind !== "visit") ?? [];
-  const prod = sellable.find((p) => p.id === prodId);
+  const prod = products?.find((p) => p.id === prodId && p.kind !== "visit");
   useEffect(() => { if (prod) setAmount(centsField(Math.ceil(prod.price_cents / prod.instalments), lang)); setShare(""); }, [prodId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const current = (money?.plans ?? []).filter((x) => x.patient_id === pid && (x.status === "active" || x.status === "paused"));
   const ready = !!pid && !!prod && (!payNow || (parseEuros(amount) ?? 0) > 0);
-  const detail = (p: Product) => [
-    p.sessions ? (p.kind === "monthly" ? L(`${p.sessions} por mês`, `${p.sessions} a month`) : L(`${p.sessions} sessões`, `${p.sessions} sessions`)) : "",
-    p.valid_months ? L(`válido ${p.valid_months} ${p.valid_months === 1 ? "mês" : "meses"}`, `valid ${p.valid_months} month${p.valid_months === 1 ? "" : "s"}`) : "",
-    p.instalments > 1 ? L(`${p.instalments} prestações`, `${p.instalments} instalments`) : "",
-    p.shareable ? L("partilhável", "shareable") : "",
-  ].filter(Boolean).join(" · ");
   const submit = async () => {
     const r = await api<{ id: string; attached: number }>("POST", `/patients/${pid}/plans`, { product_id: prodId, starts_on: start, shared_with: share || null });
     if (payNow) await api("POST", "/payments", { patient_id: pid, method, items: [{ plan_id: r.id, amount_cents: parseEuros(amount) }] });
-    toast(r.attached ? L(`Vendido; ${r.attached} sessão(ões) por pagar passaram para o pacote`, `Sold; ${r.attached} unpaid session(s) moved onto it`) : L("Pacote vendido", "Package sold"));
+    const name = productName(prod!, lang);
+    const msg = r.attached ? L(`${name} adicionado; ${r.attached} ${r.attached === 1 ? "sessão por pagar passou" : "sessões por pagar passaram"} para ele`, `${name} added; ${r.attached} unpaid session${r.attached === 1 ? "" : "s"} moved onto it`)
+      : L(`${planWord(prod!.kind, L)} adicionado: ${name}`, `${planWord(prod!.kind, L)} added: ${name}`);
+    // Undo while nothing was paid (the server refuses to cancel a paid or used plan).
+    if (payNow) toast(msg);
+    else toast(msg, () => { api("PATCH", `/plans/${r.id}`, { status: "cancelled" }).then(() => toast(L("Anulado", "Undone"))).catch((x) => toast(isErr(x) ? x.message : String(x))); });
   };
   return (
-    <Sheet title={L("Vender pacote ou plano", "Sell Package or Plan")} action={L("Vender", "Sell")} onAction={submit} disabled={!ready}>
+    <Sheet title={L("Adicionar pacote ou plano", "Add Package or Plan")} action={L("Adicionar", "Add")} onAction={submit} disabled={!ready}>
       <div className="grid2">
         <Field label={L("Utente", "Patient")}>
           <PatientPicker value={pid} label={L("Utente", "Patient")} autoFocus={!pid} onChange={(p) => { setPid(p?.id ?? ""); setShare(""); }} />
         </Field>
         <Field label={L("Começa a", "Starts on")}><DateInput className="input" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
       </div>
+      {current.length > 0 && (
+        <div className="callout" role="note">
+          <span>{current.length === 1
+            ? L(`${current[0].name_pt} já está ativo. Para trocar, mude de plano: as sessões que restam podem passar para o novo.`, `${current[0].name_en} is already active. To switch, change the plan: the sessions left can move to the new one.`)
+            : L(`Já tem ${current.length} planos ativos.`, `Already has ${current.length} active plans.`)}</span>
+          {current.length === 1 && <button type="button" className="btn sm" onClick={() => openSheet(<ChangePlan plan={current[0]} />)}>{L("Mudar de plano…", "Change Plan…")}</button>}
+        </div>
+      )}
       <Field label={L("Pacote ou plano", "Package or plan")}>
-        <select className="input" value={prodId} onChange={(e) => setProdId(e.target.value)}>
-          <option value="" disabled>{L("Escolha", "Choose")}</option>
-          {sellable.map((p) => <option key={p.id} value={p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}{p.kind === "monthly" ? L("/mês", "/month") : ""}</option>)}
-        </select>
+        <PlanSelect value={prodId} onChange={setProdId} products={products} label={L("Pacote ou plano", "Package or plan")} />
       </Field>
-      {prod && <p className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>{detail(prod)}</p>}
+      {prod && <p className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>{productDetail(prod, L)}</p>}
       {prod?.shareable && (
         <Field label={L("Partilhar com um familiar (opcional)", "Share with a family member (optional)")}>
           <PatientPicker value={share} label={L("Partilhar com", "Share with")} exclude={new Set([pid])} emptyLabel={L("Ninguém", "No One")}
@@ -211,7 +256,7 @@ export function SellPlan({ patientId }: { patientId?: string }) {
         </Field>
       )}
       <p className="small muted" style={{ marginBottom: 12 }}>{L("Sessões já realizadas e por pagar desde a data de início passam a usar este pacote.", "Unpaid sessions done since the start date will use this package.")}</p>
-      <label className="check"><input type="checkbox" checked={payNow} onChange={(e) => setPayNow(e.target.checked)} />{L("Registar o pagamento agora", "Record the payment now")}</label>
+      <label className="check"><input type="checkbox" checked={payNow} onChange={(e) => setPayNow(e.target.checked)} />{L("O utente está a pagar agora", "The patient is paying now")}</label>
       {payNow && (
         <>
           <Field label={prod && prod.instalments > 1 ? L(`Valor (1.ª de ${prod.instalments} prestações)`, `Amount (1st of ${prod.instalments} instalments)`) : L("Valor (€)", "Amount (€)")}>
@@ -219,6 +264,93 @@ export function SellPlan({ patientId }: { patientId?: string }) {
           </Field>
           <MethodPicker value={method} onChange={setMethod} />
         </>
+      )}
+    </Sheet>
+  );
+}
+
+/** First day of the month after `d`, as YYYY-MM-DD. */
+const firstOfNextMonth = (d = new Date()) => ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+
+/** Move a patient from one plan to another in one step (owner request, 3 Dec 2026). The sheet says exactly what will
+ *  happen to the old plan, the sessions left and the money, before anything changes. */
+export function ChangePlan({ plan }: { plan: Plan }) {
+  const { L, lang, toast } = useApp();
+  const { data: products } = useApi<Product[]>("/products");
+  const [prodId, setProdId] = useState("");
+  const prod = products?.find((p) => p.id === prodId);
+  const today = ymd(new Date());
+  const [start, setStart] = useState(plan.kind === "monthly" ? firstOfNextMonth() : today);
+  const left = plan.kind === "pack" ? Math.max(0, plan.remaining ?? 0) : 0;
+  const canCarry = !!prod && left > 0 && prod.kind === "pack" && prod.applies_to === plan.applies_to && prod.sessions != null;
+  const canKeep = !!prod && left > 0 && plan.kind === "pack";
+  type Left = "carry" | "keep" | "end";
+  const [leftover, setLeftover] = useState<Left>("end");
+  useEffect(() => { setLeftover(canCarry ? "carry" : canKeep ? "keep" : "end"); }, [prodId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const day = (s: string) => fmtDate(fromYmd(s), lang, { day: "numeric", month: "long", year: "numeric" });
+  const oldName = `“${planName(plan, lang)}”`;
+  const n = (k: number, one: [string, string], many: [string, string]) => (k === 1 ? L(`1 ${one[0]}`, `1 ${one[1]}`) : L(`${k} ${many[0]}`, `${k} ${many[1]}`));
+  const sessionsWord: [string, string] = plan.applies_to === "class" ? ["aula", "class"] : ["sessão", "session"];
+  const sessionsWords: [string, string] = plan.applies_to === "class" ? ["aulas", "classes"] : ["sessões", "sessions"];
+  const dayBefore = (() => { const d = fromYmd(start); d.setDate(d.getDate() - 1); const x = ymd(d); return x < plan.starts_on ? plan.starts_on : x; })();
+  // What will happen, in plain words, before the person confirms.
+  const lines: string[] = [];
+  if (prod) {
+    if (leftover === "keep") lines.push(L(`${oldName} continua ativo com ${n(left, sessionsWord, sessionsWords)} por usar${plan.expires_on ? `, até ${day(plan.expires_on)}` : ""}.`, `${oldName} stays active with ${n(left, sessionsWord, sessionsWords)} left${plan.expires_on ? `, until ${day(plan.expires_on)}` : ""}.`));
+    else if (plan.kind === "monthly") lines.push(L(`${oldName} termina a ${day(dayBefore)} e é cobrado até ${fmtDate(fromYmd(dayBefore), lang, { month: "long", year: "numeric" })}.`, `${oldName} ends on ${day(dayBefore)} and is charged up to ${fmtDate(fromYmd(dayBefore), lang, { month: "long", year: "numeric" })}.`));
+    else lines.push(leftover === "carry" ? L(`${oldName} termina e as ${n(left, sessionsWord, sessionsWords)} que restam passam para o novo pacote.`, `${oldName} ends and the ${n(left, sessionsWord, sessionsWords)} left move to the new package.`)
+      : left > 0 ? L(`${oldName} termina; ${left === 1 ? "a sessão que resta perde-se" : `as ${left} sessões que restam perdem-se`}.`, `${oldName} ends; the ${n(left, sessionsWord, sessionsWords)} left are lost.`)
+      : L(`${oldName} termina (já não tinha sessões por usar).`, `${oldName} ends (no sessions were left).`));
+    if (plan.kind === "pack" && plan.paid_cents < plan.price_cents) lines.push(L(`O que falta pagar de ${oldName} (${eur(c2e(plan.price_cents - plan.paid_cents), lang)}) continua em dívida.`, `What’s still owed on ${oldName} (${eur(c2e(plan.price_cents - plan.paid_cents), lang)}) stays owed.`));
+    const total = prod.sessions != null && leftover === "carry" ? prod.sessions + left : prod.sessions;
+    const newName = `“${productName(prod, lang)}”`;
+    lines.push(prod.kind === "monthly"
+      ? L(`${newName} começa a ${day(start)}: ${eur(c2e(prod.price_cents), lang)} por mês${prod.sessions ? `, ${prod.sessions} ${prod.applies_to === "class" ? "aulas" : "sessões"} por mês` : ""}.`, `${newName} starts on ${day(start)}: ${eur(c2e(prod.price_cents), lang)} a month${prod.sessions ? `, ${prod.sessions} ${prod.applies_to === "class" ? "classes" : "sessions"} a month` : ""}.`)
+      : L(`${newName} começa a ${day(start)} com ${total} ${prod.applies_to === "class" ? "aulas" : "sessões"}${leftover === "carry" ? ` (${prod.sessions} + ${left})` : ""}; ${eur(c2e(prod.price_cents), lang)} por pagar.`, `${newName} starts on ${day(start)} with ${total} ${prod.applies_to === "class" ? "classes" : "sessions"}${leftover === "carry" ? ` (${prod.sessions} + ${left})` : ""}; ${eur(c2e(prod.price_cents), lang)} to pay.`));
+    if (leftover === "keep") lines.push(prod.kind === "monthly"
+      ? L("Cada sessão usa primeiro o plano mensal; as do pacote ficam para as sessões a mais em cada mês.", "Each session uses the monthly plan first; the package covers sessions beyond the monthly allowance.")
+      : L("Cada sessão usa primeiro o pacote que expira mais cedo.", "Each session uses the package that expires first."));
+  }
+  const submit = async () => {
+    try {
+      const r = await api<{ id: string; carried: number }>("POST", `/plans/${plan.id}/change`, { product_id: prodId, starts_on: start, carry: leftover === "carry", keep_old: leftover === "keep" });
+      toast(r.carried ? L(`Plano mudado para ${productName(prod!, lang)}, com ${n(r.carried, sessionsWord, sessionsWords)} do anterior`, `Plan changed to ${productName(prod!, lang)}, with ${n(r.carried, sessionsWord, sessionsWords)} from the old one`)
+        : L(`Plano mudado para ${productName(prod!, lang)}`, `Plan changed to ${productName(prod!, lang)}`));
+    } catch (e) {
+      // A clinic server older than 0.25 doesn't know this step yet.
+      if (isErr(e) && (e.status === 404 || e.status === 405) && !/plan|plano/i.test(e.message)) throw { status: e.status, message: L("O servidor da clínica ainda não sabe mudar de plano. Atualize-o (servidor 0.25) e tente de novo.", "The clinic server can’t change plans yet. Update it (server 0.25) and try again.") };
+      throw e;
+    }
+  };
+  const minStart = (() => { const d = new Date(); d.setDate(d.getDate() - 31); return ymd(d); })();
+  return (
+    <Sheet title={L("Mudar de plano", "Change Plan")} action={L("Mudar plano", "Change Plan")} onAction={submit} disabled={!prod || !start}>
+      <div className="plan-from-to">
+        <span className="plan-label">{L("Plano atual", "Current plan")}</span>
+        <div className="plan-card" style={{ marginBottom: 12 }}>
+          <b>{planName(plan, lang)}</b>
+          <span className="small muted">{plan.kind === "pack"
+            ? L(`${n(left, sessionsWord, sessionsWords)} por usar${plan.expires_on ? ` · até ${fmtDate(fromYmd(plan.expires_on), lang)}` : ""}`, `${n(left, sessionsWord, sessionsWords)} left${plan.expires_on ? ` · until ${fmtDate(fromYmd(plan.expires_on), lang)}` : ""}`)
+            : L(`${eur(c2e(plan.price_cents), lang)}/mês`, `${eur(c2e(plan.price_cents), lang)}/month`)}</span>
+        </div>
+        <label className="plan-label" htmlFor="new-plan">{L("Passa para", "Change to")}</label>
+        <PlanSelect id="new-plan" value={prodId} onChange={setProdId} products={products} exclude={plan.product_id} />
+      </div>
+      {prod && <p className="small muted" style={{ margin: "6px 0 12px" }}>{productDetail(prod, L)}</p>}
+      {prod && (canCarry || canKeep) && (
+        <fieldset className="radios">
+          <legend>{L(`${left === 1 ? "A sessão que resta" : `As ${left} sessões que restam`}`, `The ${n(left, sessionsWord, sessionsWords)} left`)}</legend>
+          {canCarry && <label className="check"><input type="radio" name="leftover" checked={leftover === "carry"} onChange={() => setLeftover("carry")} />{L("Passam para o novo pacote", "Move to the new package")}</label>}
+          {canKeep && <label className="check"><input type="radio" name="leftover" checked={leftover === "keep"} onChange={() => setLeftover("keep")} />{L("Continuam no pacote atual até acabarem", "Stay on the current package until used")}</label>}
+          <label className="check"><input type="radio" name="leftover" checked={leftover === "end"} onChange={() => setLeftover("end")} />{L("Perdem-se", "Are lost")}</label>
+        </fieldset>
+      )}
+      <Field label={L("A partir de", "From")}><DateInput className="input" value={start} min={minStart} onChange={(e) => setStart(e.target.value)} /></Field>
+      {lines.length > 0 && (
+        <div className="plan-summary" role="status" aria-live="polite">
+          <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>{L("O que vai acontecer", "What will happen")}</div>
+          <ul>{lines.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
       )}
     </Sheet>
   );

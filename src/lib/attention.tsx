@@ -76,7 +76,7 @@ export function attentionItems(app: AppCtx, alerts: Alerts, rem: ReminderDay | n
   }));
   alerts.worse_scores?.forEach((w) => out.push({
     key: "score-" + w.patient_id + w.test_code, group: "patients", icon: <TrendingDown />, patientId: w.patient_id,
-    text: L(`Rever o plano de ${w.name}`, `Review ${w.name}’s plan`),
+    text: L(`Rever o tratamento de ${w.name}`, `Review ${w.name}’s treatment`),
     detail: L(`${testName(w.test_code, "pt")} piorou (${w.previous} → ${w.score})`, `${testName(w.test_code, "en")} got worse (${w.previous} → ${w.score})`),
     verb: file, act: () => openPatient(w.patient_id),
   }));

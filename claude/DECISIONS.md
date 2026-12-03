@@ -307,3 +307,9 @@ Owner: "make the app have its own .cpp for tts and chat. use gemma 4-4b or somet
 ## 29 Nov 2026 — new look: Foco
 - Owner rejected the 23 Nov teal redesign ("i hate the look and feel"), then every round-1 mock-up except the native one, then picked round 2 option 3, *Foco* ("i like the main page of 3"), and asked to apply it following the Apple HIG closely.
 - So: a leading sidebar with the pages (and each page's sections under it), a plain toolbar, green as the only accent, one centred column on Hoje with one raised "next patient" card, a new **A tratar** page. Pills in the title bar and the bento Today are gone. Details: DESIGN.md › Foco.
+
+## 3 Dec 2026 — Plans can be chosen at sign-up and changed in one step
+- Owner: "i cant choose a plan when creating a new patient nor alter its plan once its set there", then asked Claude to fix the whole critique in batches and release each one without asking, except design choices that can't be assumed.
+- *(Chosen by Claude, say if wrong):* when changing from one package to another, the sessions left **move to the new package** by default; the other choices are keeping them on the old package or losing them. A monthly plan changes from the 1st of next month by default. What was still owed on the old plan stays owed.
+- *(Chosen by Claude, say if wrong):* a new patient's plan is recorded **unpaid**; payment is registered when it's received. "Vender" is now "Adicionar pacote ou plano".
+- Appointments can't be marked done or missed before they start (15 min margin), on the server.

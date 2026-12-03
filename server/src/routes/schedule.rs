@@ -216,6 +216,15 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
     let row: Option<(Option<Uuid>, Option<Uuid>, String)> = sqlx::query_as("SELECT series_id, patient_id, kind FROM appointments WHERE id = $1 FOR UPDATE")
         .bind(id).fetch_optional(&mut *tx).await?;
     let Some((series, patient, kind)) = row else { return Err(AppError::NotFound) };
+    // Done or missed only once it has (nearly) started: a future visit marked done would use a credit or charge early (critique 2 Dec 2026).
+    if matches!(status, Some("done" | "no_show")) {
+        let new_start = body.get("starts_at").and_then(Value::as_str);
+        let (future,): (bool,) = sqlx::query_as("SELECT COALESCE($2::timestamptz, (SELECT starts_at FROM appointments WHERE id = $1)) > now() + interval '15 minutes'")
+            .bind(id).bind(new_start).fetch_one(&mut *tx).await?;
+        if future {
+            return Err(AppError::BadRequest("This appointment hasn’t started yet. Mark it when it happens."));
+        }
+    }
     let ids: Vec<Uuid> = match (scope, series) {
         ("one", _) | (_, None) => vec![id],
         ("following", Some(sid)) => sqlx::query_scalar(
@@ -315,6 +324,13 @@ pub struct AttendedReq { attended: Option<bool> }
 
 pub async fn set_attended(State(s): State<AppState>, a: Auth, Path((id, pid)): Path<(Uuid, Uuid)>, Json(r): Json<AttendedReq>) -> ApiResult<Json<Value>> {
     let mut tx = s.pool.begin().await?;
+    if r.attended.is_some() {
+        let (future,): (bool,) = sqlx::query_as("SELECT COALESCE((SELECT starts_at > now() + interval '15 minutes' FROM appointments WHERE id = $1), FALSE)")
+            .bind(id).fetch_one(&mut *tx).await?;
+        if future {
+            return Err(AppError::BadRequest("This appointment hasn’t started yet. Mark it when it happens."));
+        }
+    }
     let n = sqlx::query("UPDATE class_attendees SET attended = $3 WHERE appointment_id = $1 AND patient_id = $2")
         .bind(id).bind(pid).bind(r.attended).execute(&mut *tx).await?.rows_affected();
     if n == 0 {

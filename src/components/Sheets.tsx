@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Paperclip, Sparkles } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
-import { fileToBase64 } from "../lib/money";
+import { fileToBase64, productName, type Product } from "../lib/money";
+import { PlanSelect, productDetail } from "./MoneySheets";
 import {
   useApi, ymd, hm, pad, fmtDate, addDays, age, weekdayShort, BLOCK_LABELS, TEST_LIBRARY, testName, kindLabel, DOC_ACCEPT,
   type Appointment, type ApptKind, type BookingRequest, type Overlap, type PatientRec, type PatientRow, type Prescription, type Therapist,
@@ -115,10 +116,11 @@ export function NewAppointment({ patientId, prescriptions, date, request, therap
         </div>
       ) : (
         <Field label={L("Utente", "Patient")}>
-          <PatientPicker value={pid} label={L("Utente", "Patient")} autoFocus={!pid}
+          <PatientPicker value={pid} label={L("Utente", "Patient")} autoFocus={!pid} onLoad={setProw}
             onChange={(p) => { setPid(p?.id ?? ""); setProw(p); if (p?.therapist_id && !therapistId) setTh(p.therapist_id); }} />
         </Field>
       )}
+      {(kind === "session" || kind === "home") && prow && prow.id === pid && prow.plan !== undefined && <p className="small muted plan-hint" style={{ marginTop: -6, marginBottom: 12 }}>{planHint(prow.plan, kind, lang, L)}</p>}
       {kind === "home" && (
         <div className="grid2">
           <Field label={L("Morada", "Address")}><input className="input" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={L("Rua, n.º, localidade", "Street, number, town")} /></Field>
@@ -263,8 +265,13 @@ export function CancelAppointment({ appt }: { appt: Appointment }) {
 
 /** Register a patient (everyone), or change their details (pass `patient`). */
 export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; onCreated?: (id: string) => void }) {
-  const { L, toast, openPatient, closeSheet } = useApp();
+  const { L, lang, toast, openPatient, closeSheet } = useApp();
   const { data: ths } = useApi<Therapist[]>("/therapists");
+  // New patients can start on a package or monthly plan straight away (owner request, 3 Dec 2026). No payment here:
+  // money is recorded when it's received.
+  const { data: products } = useApi<Product[]>(patient ? null : "/products");
+  const [planId, setPlanId] = useState("");
+  const plan = products?.find((x) => x.id === planId);
   const [f, setF] = useState({
     name: patient?.name ?? "", birth_date: patient?.birth_date ?? "", sex: patient?.sex ?? "", phone: patient?.phone ?? "", email: patient?.email ?? "",
     nif: patient?.nif ?? "", sns_number: patient?.sns_number ?? "", address: patient?.address ?? "", guardian_name: patient?.guardian_name ?? "",
@@ -310,7 +317,12 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
       toast(L("Dados guardados", "Details saved"));
     } else {
       const r = await api<{ id: string; number: number }>("POST", "/patients", Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "")));
-      toast(L(`Utente criado — n.º ${r.number}`, `Patient created — no. ${r.number}`));
+      let withPlan = false;
+      if (plan) {
+        try { await api("POST", `/patients/${r.id}/plans`, { product_id: plan.id }); withPlan = true; }
+        catch (e) { toast(L(`Utente criado (n.º ${r.number}), mas o plano não foi adicionado: ${isErr(e) ? e.message : String(e)}`, `Patient created (no. ${r.number}), but the plan wasn’t added: ${isErr(e) ? e.message : String(e)}`)); }
+      }
+      if (!plan || withPlan) toast(withPlan ? L(`Utente criado — n.º ${r.number}, com ${productName(plan!, "pt")}`, `Patient created — no. ${r.number}, on ${productName(plan!, "en")}`) : L(`Utente criado — n.º ${r.number}`, `Patient created — no. ${r.number}`));
       onCreated ? onCreated(r.id) : openPatient(r.id);
     }
   };
@@ -363,6 +375,15 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
           <select className="input" value={f.lang} onChange={set("lang")}><option value="pt">Português</option><option value="en">English</option></select>
         </Field>
       </div>
+      {!patient && (
+        <>
+          <Field label={L("Como paga", "How they pay")}>
+            <PlanSelect value={planId} onChange={setPlanId} products={products} none={L("Sessão a sessão (sem pacote)", "Session by session (no package)")} label={L("Como paga", "How they pay")} />
+          </Field>
+          <p className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>{plan ? `${productDetail(plan, L)}. ${L("O pagamento regista-se quando o receber.", "Record the payment when you receive it.")}`
+            : L("Pode escolher um pacote ou plano mais tarde, na ficha.", "You can choose a package or plan later, in the file.")}</p>
+        </>
+      )}
       <Field label={L("Nota administrativa (não clínica)", "Admin note (not clinical)")}><input className="input" value={f.admin_note} onChange={set("admin_note")} placeholder={L("Ex.: prefere manhãs; fatura em nome da empresa", "E.g. prefers mornings; invoice to their company")} /></Field>
     </Sheet>
   );
@@ -541,3 +562,14 @@ export function AddAttendee({ appt }: { appt: Appointment }) {
 }
 
 
+
+/** What a session will use, said before booking: the plan and what's left, or that it's paid on its own. */
+function planHint(pl: PatientRow["plan"], kind: ApptKind, lang: string, L: (pt: string, en: string) => string) {
+  if (kind === "home") return L("Os domicílios são pagos à parte, fora dos pacotes.", "Home visits are paid on their own, outside packages.");
+  if (!pl) return L("Sem pacote: a sessão é paga à parte.", "No package: the session is paid on its own.");
+  const name = lang === "pt" ? pl.name_pt : pl.name_en;
+  if (pl.status === "paused") return L(`O ${name} está em pausa: a sessão é paga à parte.`, `${name} is paused: the session is paid on its own.`);
+  if (pl.kind === "pack") return pl.remaining != null && pl.remaining <= 0 ? L(`O ${name} já não tem sessões: a sessão é paga à parte.`, `${name} has no sessions left: the session is paid on its own.`)
+    : pl.remaining != null ? L(`Usa o ${name} (${pl.remaining === 1 ? "falta 1" : `faltam ${pl.remaining}`}).`, `Uses ${name} (${pl.remaining} left).`) : L(`Usa o ${name}.`, `Uses ${name}.`);
+  return pl.sessions && pl.used_month != null ? L(`Conta no ${name} (${pl.used_month} de ${pl.sessions} este mês).`, `Counts towards ${name} (${pl.used_month} of ${pl.sessions} this month).`) : L(`Conta no ${name}.`, `Counts towards ${name}.`);
+}

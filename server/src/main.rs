@@ -185,6 +185,7 @@ pub fn app(state: auth::AppState) -> Router {
         .route("/patients/:id/money", get(m::patient_money))
         .route("/patients/:id/plans", post(m::sell_plan))
         .route("/plans/:id", patch(m::update_plan))
+        .route("/plans/:id/change", post(m::change_plan))
         .route("/payments", get(m::list_payments).post(m::record_payment))
         .route("/payments/:id", patch(m::update_payment))
         .route("/payments/:id/void", post(m::void_payment))

@@ -1,3 +1,4 @@
+import type { Plan } from "./money";
 // Phase 2 data: the shapes the clinic server returns, a small loading hook, and shared labels.
 // Everything here comes from the server through api(); nothing is stored on the computer.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,7 +13,11 @@ export interface Therapist { id: string; name: string; role: "owner" | "therapis
 export interface PatientRow {
   id: string; number: number; name: string; birth_date: string | null; phone: string | null; email: string | null;
   active: boolean; therapist_id: string | null; therapist_name: string | null; next_at: string | null; last_at: string | null;
+  /** The plan in use (server 0.25+; older servers leave it out). */
+  plan?: ListPlan | null;
 }
+/** The patient's main plan in the list: name, kind and (server permitting) what's left. */
+export interface ListPlan { name_pt: string; name_en: string; kind: "pack" | "monthly"; status: "active" | "paused"; remaining?: number | null; sessions?: number | null; used_month?: number }
 
 export interface PatientRec {
   id: string; number: number; name: string; birth_date: string | null; sex: "f" | "m" | "x" | null; nif: string | null; sns_number: string | null;
@@ -75,6 +80,8 @@ export interface PatientFile {
   view: "full" | "reduced";
   patient: PatientRec; consents: ConsentRow[]; appointments: FileAppt[]; prescriptions: Prescription[];
   anamnesis?: Anamnesis | null; notes?: Note[]; tests?: TestResult[]; documents?: DocumentRow[];
+  /** Packages and plans in use (active or paused); server 0.25+. */
+  plans?: Plan[];
 }
 
 export type ApptKind = "session" | "assessment" | "class" | "home" | "block";

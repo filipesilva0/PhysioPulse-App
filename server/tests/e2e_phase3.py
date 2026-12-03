@@ -182,7 +182,7 @@ ok(call('PATCH', f'/plans/{m_pack}', recep, {'status': 'cancelled'}).status_code
 ok(call('PATCH', f'/plans/{cc8}', recep, {'status': 'cancelled'}).status_code == 200 and not any(o.get('plan_id') == cc8 for o in money(ines)['owed']), 'an unused plan sold by mistake can be cancelled')
 ok(call('PATCH', f'/plans/{p10}', recep, {'expires_on': '2030-01-01'}).status_code == 403, 'only the owner changes an expiry date')
 # monthly credits apply to sessions
-a7 = appt(joao, days_ago=0, hour=7); done(a7)
+a7 = appt(joao, days_ago=0, hour=0); done(a7)  # midnight today: always already started
 ok(next(p for p in money(joao)['plans'] if p['id'] == cc4)['used_month'] == 1, 'session this month counted against the monthly plan')
 
 # ── classes ──

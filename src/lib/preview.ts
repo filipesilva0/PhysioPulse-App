@@ -18,7 +18,7 @@ const sampleNif = (i: number) => {
   return null;
 };
 const tidyNif = (raw: string) => { const n = raw.replace(/[\s.-]/g, "").toUpperCase(); return n.startsWith("PT") && n.length === 11 ? n.slice(2) : n; };
-import { moneyAlerts, moneyFacts, moneyOnAttended, moneyOnStatus, moneySeed, paidFor, paymentsOf, preview3, type PreviewState } from "./preview3";
+import { listPlan, livePlans, moneyAlerts, moneyFacts, moneyOnAttended, moneyOnStatus, moneySeed, paidFor, paymentsOf, preview3, type PreviewState } from "./preview3";
 
 type Role = "owner" | "therapist" | "reception";
 type M = (pt: string, en: string) => string;
@@ -736,7 +736,8 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
       return list.map((x) => ({ id: x.id, number: x.number, name: x.name, birth_date: x.birth_date, phone: x.phone, email: x.email, active: x.active,
         therapist_id: x.therapist_id, therapist_name: thName(x.therapist_id),
         next_at: appts.filter((a) => a.patient_id === x.id && a.status === "booked" && a.starts_at > now).map((a) => a.starts_at).sort()[0] ?? null,
-        last_at: appts.filter((a) => a.patient_id === x.id && a.status === "done").map((a) => a.starts_at).sort().reverse()[0] ?? null }));
+        last_at: appts.filter((a) => a.patient_id === x.id && a.status === "done").map((a) => a.starts_at).sort().reverse()[0] ?? null,
+        plan: listPlan(S3, x.id) }));
     }
     case "GET /patients/duplicates": {
       const nif = tidyNif(q(path).get("nif") ?? ""), ph = (q(path).get("phone") ?? "").replace(/\D/g, "").slice(-9), nm = (q(path).get("name") ?? "").trim().toLowerCase(), bd = q(path).get("birth_date") ?? "", ex = q(path).get("exclude");
@@ -776,6 +777,7 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
         appointments: appts.filter((a) => a.patient_id === id || a.attendees.some((x) => x.patient_id === id)).sort((a, c) => c.starts_at.localeCompare(a.starts_at))
           .map((a) => ({ id: a.id, kind: a.kind, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, therapist_id: a.therapist_id, therapist_name: thName(a.therapist_id), series_id: a.series_id })),
         prescriptions: rxs.filter((x) => x.patient_id === id).map(rxUse).sort((a, c) => c.issued_on.localeCompare(a.issued_on)),
+        plans: livePlans(S3, id),
       };
       audit("patient.viewed", id, clin() ? "full" : "reduced");
       if (!clin()) return { ...base, view: "reduced", documents: docsFor(id, false) };
@@ -904,6 +906,8 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
       const a = appts.find((x) => x.id === id) ?? fail(404, m("Esse item não existe ou foi removido.", "That item doesn’t exist or was removed."));
       const scope = s(b.scope) || "one";
       const status = b.status as Appointment["status"] | undefined;
+      if ((status === "done" || status === "no_show") && new Date(s(b.starts_at) || a.starts_at).getTime() > Date.now() + 15 * 60000)
+        fail(400, m("Esta marcação ainda não começou. Marque-a quando acontecer.", "This appointment hasn’t started yet. Mark it when it happens."));
       if (status && status !== "cancelled" && scope !== "one") fail(400, m("Só é possível marcar como realizada ou falta uma marcação de cada vez.", "Mark sessions as done or no-show one at a time."));
       const group = scope === "one" || !a.series_id ? [a] : appts.filter((x) => x.series_id === a.series_id && (scope === "all" || x.starts_at >= a.starts_at) && x.status === "booked");
       const before = group.map((x) => ({ ...x }));
@@ -932,7 +936,8 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
       if (!a.attendees.some((x) => x.patient_id === b.patient_id)) a.attendees.push({ patient_id: s(b.patient_id), attended: null });
       audit("class.attendee_added", s(b.patient_id)); return { ok: true };
     }
-    case "PATCH /appointments/:id/attendees/:id": { const a = appts.find((x) => x.id === id)!; const at = a.attendees.find((x) => x.patient_id === seg[3]); if (at) { at.attended = !!b.attended; moneyOnAttended(S3, a, seg[3], !!b.attended); } return { ok: true }; }
+    case "PATCH /appointments/:id/attendees/:id": { const a = appts.find((x) => x.id === id)!;
+      if ("attended" in b && b.attended != null && new Date(a.starts_at).getTime() > Date.now() + 15 * 60000) fail(400, m("Esta marcação ainda não começou. Marque-a quando acontecer.", "This appointment hasn’t started yet. Mark it when it happens.")); const at = a.attendees.find((x) => x.patient_id === seg[3]); if (at) { at.attended = !!b.attended; moneyOnAttended(S3, a, seg[3], !!b.attended); } return { ok: true }; }
     case "DELETE /appointments/:id/attendees/:id": { const a = appts.find((x) => x.id === id)!; a.attendees = a.attendees.filter((x) => x.patient_id !== seg[3]); return { ok: true }; }
 
     case "GET /waitlist": return waitlist.filter((w) => w.status === "waiting" || w.status === "offered").map((w) => ({ ...w, name: w.patient_id ? P(w.patient_id).name : w.name, phone: w.patient_id ? P(w.patient_id).phone ?? "" : w.phone, therapist_name: thName(w.therapist_id) }));
