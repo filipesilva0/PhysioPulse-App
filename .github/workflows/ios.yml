@@ -41,3 +41,11 @@ jobs:
         with:
           name: iphone-screenshots
           path: screenshots
+      - name: Screenshots in the log (small JPEGs, base64, for reviewers without artifact access)
+        run: |
+          mkdir -p small
+          for f in screenshots/*.png; do
+            n="$(basename "$f" .png)"
+            sips -s format jpeg -s formatOptions 60 -Z 900 "$f" --out "small/$n.jpg" >/dev/null
+            echo "==SHOT $n=="; base64 -b 120 -i "small/$n.jpg"; echo "==END=="
+          done
