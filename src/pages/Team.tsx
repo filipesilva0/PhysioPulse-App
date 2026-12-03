@@ -86,7 +86,7 @@ export default function Team() {
   if (owner && !person) {
     return (
       <Layout label={L("Equipa", "Team")}>
-        <div className="wrap">
+        <div className="wrap foco">
           <Head title={L("Equipa", "Team")} sub={rows ? L(`${rows.length} pessoa${rows.length === 1 ? "" : "s"}`, `${rows.length} ${rows.length === 1 ? "person" : "people"}`) : undefined}>
             <button className="btn pri" onClick={() => openSheet(<InviteSheet onDone={reload} />)}><UserPlus />{L("Convidar profissional…", "Invite Staff Member…")}</button>
           </Head>
@@ -136,7 +136,7 @@ export default function Team() {
 
   return (
     <Layout label={L("Equipa", "Team")}>
-      <div className="wrap">
+      <div className="wrap foco">
         {owner && <div className="crumb"><button className="backlink" onClick={() => setSel(null)}><ChevronLeft size={14} />{L("Equipa", "Team")}</button></div>}
         {!person ? null
           : <>

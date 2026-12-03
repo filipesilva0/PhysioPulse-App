@@ -1,3 +1,11 @@
+## 2026-12-03 — Foco on every page (app 0.19.0)
+Batch 3 of the 0.16.1 critique (items 5, 9–15, 17 and part of 11/12). Details: DESIGN.md › Foco everywhere.
+- New `Toolbar` slot (`Layout.tsx`, `App.tsx`): view switchers in the toolbar centre, actions at the trailing edge; `Head` (ui.tsx) is now the Foco heading and sends its buttons to the toolbar.
+- Patient file: toolbar views (6, fits 1024 px), centred column, one consent notice, Pagamentos without cards. Utentes, Finanças, Equipa, Pedidos, Lista de espera, Lembretes and Settings in the Foco column.
+- Agenda: new **Lista** view (default) with free time to book; Dia/Semana/Mês in the toolbar; past appointments dimmed in the grids; week cards show the time only.
+- Sidebar sections in their own group (no shifting). Settings › Geral without the duplicated list. Green sign-in.
+- **Proof:** `tsc` clean, `build` and `build:preview`, screenshots light/dark at 1440, 1280 and 1024 (Hoje, Utentes, ficha in every view, Agenda Lista/Dia/Semana, Finanças, Equipa, Pedidos, Definições, sign-in, reception's file). No server change.
+
 ## 2026-12-03 — Clearer dates, A tratar symbols, Começar avaliação (app 0.18.0)
 Batch 2 of the 0.16.1 critique.
 - `data.ts › relDay / relWhen`: "Hoje, 10:30", "Amanhã", "Ontem", the weekday within a week ("Sexta, 04/12"), else the date. Used in the patient list (calendar symbol instead of the word "Próxima", which read as "next Wednesday"), the file header, Resumo › Próximas marcações and booking requests. "(+3)" is now "e mais 3".

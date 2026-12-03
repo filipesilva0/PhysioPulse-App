@@ -59,7 +59,7 @@ export default function Finance() {
   );
   return (
     <Layout label={L("Finanças", "Finance")} sub={sub}>
-      <div className="wrap">{
+      <div className="wrap foco fin">{
         sec === "overview" ? <Overview ov={ov} owed={owed} nav={monthNav} openOwed={() => setSec("owed")} /> : sec === "payments" ? <PaymentsIn month={month} nav={monthNav} /> : sec === "owed" ? <ToCollect owed={owed} /> :
           sec === "packages" ? <Packages /> : sec === "expenses" ? <Expenses month={month} nav={monthNav} /> : sec === "cash" ? <CashClose /> :
             sec === "salaries" ? <Salaries month={month} nav={monthNav} /> : sec === "months" ? <Months /> : sec === "export" ? <Export /> : <Reports month={month} nav={monthNav} />
@@ -99,7 +99,7 @@ function Overview({ ov, owed, nav, openOwed }: { ov?: OverviewT; owed?: Owed[]; 
           note={sameDayDelta === null ? L(`${ov.payments} pagamento${ov.payments === 1 ? "" : "s"}${inProgress ? " até hoje" : ""}`, `${ov.payments} payment${ov.payments === 1 ? "" : "s"}${inProgress ? " so far" : ""}`) : L(`${sameDayDelta > 0 ? "+" : ""}${String(sameDayDelta).replace(".", ",")}% vs. mês anterior`, `${sameDayDelta > 0 ? "+" : ""}${sameDayDelta}% vs previous month`)} />
         <Fact label={L("Despesas e salários", "Expenses and salaries")} value={eur(c2e(ov.expenses_cents + ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)} note={L(`salários ${eur(c2e(ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)}${ov.employer_ss_cents ? " com Seg. Social" : ""}`, `salaries ${eur(c2e(ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)}${ov.employer_ss_cents ? " incl. Social Security" : ""}`)} />
         <Fact label={inProgress ? L("Resultado até hoje", "Profit so far") : L("Resultado", "Profit")} value={eur(c2e(ov.result_cents), lang)} tone={ov.result_cents < 0 && !inProgress ? "down" : undefined}
-          note={inProgress && ov.result_cents < 0 ? L("Salários e despesas entram antes de a receita do mês chegar.", "Salaries and expenses land before the month’s revenue does.") : ov.revenue_cents > 0 && ov.result_cents >= 0 ? L(`${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% da receita`, `${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% of revenue`) : undefined} />
+          note={inProgress && ov.result_cents < 0 ? L("O mês ainda não fechou.", "The month isn’t over yet.") : ov.revenue_cents > 0 && ov.result_cents >= 0 ? L(`${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% da receita`, `${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% of revenue`) : undefined} />
         <Fact label={L("Por receber", "To collect")} value={eur(c2e(ov.owed_cents), lang)} note={L(`${ov.owed_patients} utente${ov.owed_patients === 1 ? "" : "s"}`, `${ov.owed_patients} patient${ov.owed_patients === 1 ? "" : "s"}`)} onClick={openOwed} />
       </div>
       <div className="grid2" style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr)" }}>

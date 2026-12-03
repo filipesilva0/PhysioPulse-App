@@ -94,7 +94,7 @@ export default function Schedule() {
   if (sec === "requests") {
     return (
       <Layout label={L("Agenda", "Schedule")} sub={sub}>
-        <div className="wrap">
+        <div className="wrap foco">
           <Head title={L("Pedidos de marcação", "Booking Requests")} sub={L("Pedidos feitos no site, por telefone ou por email.", "Requests made on the website, by phone or by email.")}>
             <button className="btn" onClick={() => openSheet(<NewRequest />)}><Plus />{L("Pedido por telefone ou email…", "Phone or Email Request…")}</button>
           </Head>
@@ -110,7 +110,7 @@ export default function Schedule() {
   if (sec === "waitlist") {
     return (
       <Layout label={L("Agenda", "Schedule")} sub={sub}>
-        <div className="wrap">
+        <div className="wrap foco">
           <Head title={L("Lista de espera", "Waitlist")} sub={L("Ao cancelar uma marcação, a Agenda mostra quem pode vir a essa hora.", "When you cancel an appointment, the Schedule shows who can come at that time.")}>
             <button className="btn" onClick={() => openSheet(<AddWaitlist />)}><Plus />{L("Adicionar à lista…", "Add to Waitlist…")}</button>
           </Head>

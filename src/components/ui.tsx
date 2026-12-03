@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, CalendarDays } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { isErr } from "../lib/api";
+import { Toolbar } from "./Layout";
 
 /** The PhysioPulse mark (12 Nov 2026, brand/): a pulse line whose beat rises into the fingertips of an open hand,
  *  teal on a paper tile — the same as the app icon (colourway B). */
@@ -107,15 +108,15 @@ export function DayStrip({ days, value, onChange }: { days: { label: string; num
   );
 }
 
-export function Head({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+/** A page heading in the Foco style: big title, optional green symbol, one line under it. The page's actions go
+ *  to the window toolbar (Foco: actions in the toolbar, the main one green), not next to the title. */
+export function Head({ title, sub, children, icon }: { title: ReactNode; sub?: ReactNode; children?: ReactNode; icon?: ReactNode }) {
   return (
-    <div className="head">
-      <div>
-        <h1>{title}</h1>
-        {sub && <p className="sub">{sub}</p>}
-      </div>
-      {children && <div className="head-actions">{children}</div>}
-    </div>
+    <>
+      {children && <Toolbar actions={children} />}
+      <div className="foco-head"><h1>{icon && <span className="foco-ic-wrap" aria-hidden="true">{icon}</span>}{title}</h1></div>
+      {sub && <p className={`foco-sub head-sub ${icon ? "" : "noic"}`}>{sub}</p>}
+    </>
   );
 }
 

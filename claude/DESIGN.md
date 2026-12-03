@@ -16,6 +16,14 @@ Owner, after rejecting the 23 Nov teal redesign and two rounds of mock-ups (`/mn
 - **Type:** the system font everywhere (Barlow is gone from the app), body 13 pt on the Mac, page titles bold. **Controls:** 30 px capsules on a quiet fill; green fill only for the one main action of a view.
 - **Known deviation:** Settings stays a page in the main window (the HIG prefers a separate Settings window); it opens with ⌘, from the app menu and its sections sit in the sidebar like the other pages.
 
+- **Foco everywhere (3 Dec 2026, app 0.19.0, critique items 9–17):**
+  - **Toolbar slots** (`Layout.tsx › Toolbar`, `ToolbarSlot`): a page puts its view switcher in the toolbar's centre and its actions (one green, the rest plain symbols) at the trailing edge. `Head`'s children go there automatically. Under 1240 px the switcher moves to the top of the page (`.view-inline`), so nothing is cut off at 1024 px.
+  - **Every page is the Foco column** (`wrap foco`, 760 px; Finanças 1040 px for its tables): big title (with the page symbol on top-level pages), one grey line, green section headings over a hairline, plain rows. `.rows`, `.tile` and `.card.pad` lose their grey boxes inside it (`foco.css`).
+  - **Patient file:** views Resumo · Anamnese · Evolução · Testes · Documentos · Pagamentos in the toolbar (Documentos = Prescrições + Consentimentos + Ficheiros, one under the other); Nova marcação and ⋯ as symbols next to the green action (Começar avaliação / Nota de evolução / Consentimentos). Header: name, "n.º · age · phone · therapist", the complaint, one line of facts; missing consents fold into one notice with "Assinar…".
+  - **Agenda › Lista** is the first view: today and the next two weeks, day by day (big date, Hoje/Amanhã/weekday), appointments in time order with past ones dimmed, and **free time as a green row** ("Livre até às 15:00 com Ana", ≥ 60 min, from now on, inside opening hours) that books with one click. Dia/Semana/Mês in the toolbar; therapist chips next to Nova marcação. Week and Day dim past appointments; week cards show only the time.
+  - **Sidebar:** the current page's sections are a group of their own after the pages, so opening or leaving a page never moves the rows above it.
+  - **Settings › Geral** no longer repeats the sidebar's sections. **Sign-in** uses the Foco green.
+  - Still open: a separate Settings window; Anamnese and the progress note as sheets.
 
 ## Overhaul step 2 (23 Nov 2026)
 - **Patient file opens on Resumo** (everyone; reception sees only appointments, prescriptions and consents): complaint, goals, regions and red flags (red band), the last two signed notes, next appointments, active prescriptions, each consent's state, latest test scores. Read-only; each card's button opens its tab. Built from the file the server already sent. Another page can open a file on a tab with `patientNav.tab` (`pages/Patients.tsx`).

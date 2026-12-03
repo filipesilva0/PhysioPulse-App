@@ -304,3 +304,15 @@
 .gc.past:not(.sel) { opacity: .55; }
 .sb-group:has(.sb-sections:empty) { display: none; }
 .sb-group .sb-sections { padding-left: 0; }
+.foco-sub.noic { margin-left: 0; }
+.foco-head h1 .foco-ic-wrap { display: inline-flex; color: var(--teal); }
+.foco-head h1 .foco-ic-wrap svg.lucide { width: 28px; height: 28px; stroke-width: 2; }
+/* Finanças holds wide tables (Recebimentos, Preços): the same column, wider, so nothing is cut off. */
+.wrap.foco.fin { max-width: 1040px; }
+.foco-sub.head-sub { margin-bottom: 18px; }
+.foco-head + .foco-head, .wrap.foco .foco-head:not(:first-child) { margin-top: 14px; }
+
+/* Sign-in in the Foco green (critique 12): the same cut-out pulse line the owner chose on 12 Nov, in the app's
+   one accent instead of the old brand teal, so the first screen matches the app behind it. */
+.login { --brand: var(--teal); }
+.login .btn.pri { color: var(--on-a); }

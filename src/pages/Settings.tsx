@@ -31,7 +31,7 @@ export default function Settings() {
   const owner = role === "owner";
   const [sec, setSec] = useState<Sec>(() => { const x = settingsNav.sec as Sec; settingsNav.sec = ""; return x || "general"; });
   const all: [Sec, JSX.Element, string][] = [
-    ["general", <SlidersHorizontal />, L("Visão geral", "Overview")], ["account", <UserRound />, L("Conta", "Account")], ["clinic", <Building2 />, L("Dados da clínica", "Clinic Details")], ["schedule", <CalendarClock />, L("Agenda", "Schedule")],
+    ["general", <SlidersHorizontal />, L("Geral", "General")], ["account", <UserRound />, L("Conta", "Account")], ["clinic", <Building2 />, L("Dados da clínica", "Clinic Details")], ["schedule", <CalendarClock />, L("Agenda", "Schedule")],
     ["reminders", <Bell />, L("Lembretes", "Reminders")], ["consents", <FileSignature />, L("Consentimentos", "Consents")], ["website", <Globe />, L("Site e portal", "Website and Portal")],
     ["security", <ShieldCheck />, L("Segurança", "Security")], ["devices", <MonitorSmartphone />, L("Dispositivos", "Devices")], ["server", <Server />, L("Servidor e cópias", "Server and Backups")], ["ai", <Cpu />, L("IA local", "Local AI")],
     ["invoicing", <Receipt />, L("Faturação", "Invoicing")], ["payments", <CreditCard />, L("Métodos de pagamento", "Payment Methods")],
@@ -55,7 +55,7 @@ export default function Settings() {
   const title = all.find(([k]) => k === sec)![2];
   return (
     <Layout label={L("Definições", "Settings")} sub={secs.length > 1 ? side : undefined}>
-      <div className="wrap" style={{ maxWidth: 720 }}>
+      <div className="wrap foco">
         <Head title={title} />
         {sec === "general" && <General goTo={setSec} />}
         {sec === "account" && <Account />}
@@ -87,9 +87,6 @@ function General({ goTo }: { goTo: (s: Sec) => void }) {
   const { L, lang, setLang, role, me, openSheet } = useApp();
   const [theme, setThemeState] = useState<Theme>(getTheme);
   const owner = role === "owner";
-  const alerts = useApi<{ devices: unknown[] | null }>(owner ? "/alerts" : null);
-  const pendingDevices = alerts.data?.devices?.length ?? 0;
-  const site = useApi<WebsiteInfo>(owner ? "/website" : null);
   const R = ({ icon, label, val, to }: { icon: JSX.Element; label: string; val?: string; to: Sec }) => (
     <button className="lrow" onClick={() => goTo(to)}>{icon}<span className="grow">{label}</span>{val && <span className="val">{val}</span>}<ChevronRight className="chev" /></button>
   );
@@ -108,27 +105,7 @@ function General({ goTo }: { goTo: (s: Sec) => void }) {
       </div>
       <p className="list-head">{L("Aplicação", "App")}</p>
       <div className="group"><AppUpdates /></div>
-      {owner && (
-        <>
-          <p className="list-head">{L("Clínica", "Clinic")}</p>
-          <div className="group">
-            <R icon={<Building2 />} label={L("Dados da clínica", "Clinic Details")} to="clinic" />
-            <R icon={<CalendarClock />} label={L("Agenda e encerramentos", "Schedule and Closures")} to="schedule" />
-            <R icon={<Bell />} label={L("Lembretes aos utentes", "Patient Reminders")} to="reminders" />
-            <R icon={<FileSignature />} label={L("Consentimentos", "Consents")} to="consents" />
-            <R icon={<CreditCard />} label={L("Métodos de pagamento", "Payment Methods")} to="payments" />
-            <R icon={<Receipt />} label={L("Faturação", "Invoicing")} to="invoicing" />
-            <R icon={<Globe />} label={L("Site e portal", "Website and Portal")} val={site.data ? (site.data.site.published ? L("Publicado", "Published") : L("Não publicado", "Not Published")) : undefined} to="website" />
-          </div>
-          <p className="list-head">{L("Sistema", "System")}</p>
-          <div className="group">
-            <R icon={<ShieldCheck />} label={L("Segurança e registo de acessos", "Security and Access Log")} to="security" />
-            <R icon={<MonitorSmartphone />} label={L("Dispositivos", "Devices")} val={pendingDevices ? L(`${pendingDevices} à espera`, `${pendingDevices} waiting`) : undefined} to="devices" />
-            <R icon={<Server />} label={L("Servidor e cópias", "Server and Backups")} to="server" />
-            <R icon={<Cpu />} label={L("IA local", "Local AI")} to="ai" />
-          </div>
-        </>
-      )}
+      {/* The clinic and system sections are in the sidebar; they aren't listed again here (critique 11). */}
     </>
   );
 }

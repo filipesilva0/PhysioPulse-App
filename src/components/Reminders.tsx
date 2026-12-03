@@ -141,7 +141,7 @@ export function RemindersPanel() {
   const label = sameDay(day, addDays(new Date(), 1)) ? L("Amanhã", "Tomorrow") : sameDay(day, new Date()) ? L("Hoje", "Today") : null;
   const title = `${label ? `${label}, ` : ""}${fmtDate(day, lang, { weekday: label ? undefined : "long", day: "numeric", month: "long" })}`.replace(/^./, (c) => c.toUpperCase());
   return (
-    <div className="wrap">
+    <div className="wrap foco">
       <Head title={L("Lembretes", "Reminders")} sub={error ? <span className="err">{error}</span> : !data ? L("A carregar…", "Loading…")
         : items.length === 0 ? title : todo === 0 ? L(`${title} — todos enviados`, `${title} — all sent`) : L(`${title} — ${todo} por enviar`, `${title} — ${todo} to send`)}>
         <button className="btn" aria-label={L("Dia anterior", "Previous day")} onClick={() => setDay(addDays(day, -1))}><ChevronLeft /></button>
