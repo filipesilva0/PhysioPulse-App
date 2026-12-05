@@ -170,17 +170,22 @@ fn is_local(host: &str) -> bool {
     ip.is_loopback() || ip.is_private() || (o[0] == 100 && (64..128).contains(&o[1]))
 }
 
-async fn request(url: &str, method: &str, path: &str, body: Option<&Value>, timeout: Duration) -> Result<(u16, Value), AiError> {
+/// One HTTP/1.1 request (`Connection: close`), read to the end. `key` goes as a bearer token. The answer's status and
+/// body: JSON, or a streamed answer joined by `join_sse`.
+async fn request(url: &str, method: &str, path: &str, body: Option<&Value>, key: Option<&str>, timeout: Duration) -> Result<(u16, Value), AiError> {
     let (host, port) = parse(url).ok_or(AiError::Offline)?;
     let payload = body.map(|b| b.to_string()).unwrap_or_default();
     let run = async {
         let mut sock = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect((host.as_str(), port)))
             .await.map_err(|_| AiError::Offline)?.map_err(|_| AiError::Offline)?;
-        let req = if body.is_some() {
-            format!("{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", payload.len())
-        } else {
-            format!("{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\n\r\n")
-        };
+        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nAccept: application/json, text/event-stream\r\n");
+        if let Some(k) = key.filter(|k| !k.is_empty()) {
+            req.push_str(&format!("Authorization: Bearer {k}\r\n"));
+        }
+        if body.is_some() {
+            req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len()));
+        }
+        req.push_str("\r\n");
         sock.write_all(req.as_bytes()).await.map_err(|_| AiError::Offline)?;
         sock.write_all(payload.as_bytes()).await.map_err(|_| AiError::Offline)?;
         let mut buf = Vec::new();
@@ -191,44 +196,82 @@ async fn request(url: &str, method: &str, path: &str, body: Option<&Value>, time
     let text = String::from_utf8_lossy(&buf);
     let (head, body) = text.split_once("\r\n\r\n").ok_or(AiError::Failed)?;
     let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or(AiError::Failed)?;
-    Ok((status, merge_stream(body)))
+    let chunked = head.lines().any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
+    let body = if chunked { dechunk(body) } else { body.to_string() };
+    Ok((status, join_sse(&body)))
 }
 
-/// Ollama answers one JSON object, or (with `stream: true`) one object per line: the text arrives in pieces in
-/// `response`. This joins the pieces into one object, like a non-streamed answer. An `error` line wins.
-fn merge_stream(body: &str) -> Value {
-    let t = body.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(t) {
-        return v;
+/// A `Transfer-Encoding: chunked` body → the plain body.
+fn dechunk(body: &str) -> String {
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some((size_line, after)) = rest.split_once("\r\n") {
+        let Ok(n) = usize::from_str_radix(size_line.split(';').next().unwrap_or("").trim(), 16) else { break };
+        if n == 0 || after.len() < n {
+            if n != 0 { out.push_str(after); }
+            break;
+        }
+        // Sizes count bytes; split on a byte index that is a char boundary (the server never splits UTF-8 badly
+        // in practice, but a lossy decode may have; fall back to the rest).
+        let Some(chunk) = after.get(..n) else { out.push_str(after); break };
+        out.push_str(chunk);
+        rest = after[n..].strip_prefix("\r\n").unwrap_or(&after[n..]);
     }
-    let mut text = String::new();
-    let mut said = String::new();
+    out
+}
+
+/// A streamed chat answer (Server-Sent Events: `data: {…}` lines, then `data: [DONE]`) joined into
+/// `{content, tool_calls: [{id, type, function: {name, arguments}}], finish_reason}`. Tool-call pieces are joined by
+/// their `index`; thinking (`reasoning_content`) is dropped. An `error` object wins. A body that isn't a stream
+/// (`/v1/models`, an error page) comes back parsed as it is (Null if it isn't JSON).
+fn join_sse(body: &str) -> Value {
+    let t = body.trim();
+    if !t.starts_with("data:") {
+        return serde_json::from_str(t).unwrap_or(Value::Null);
+    }
+    let mut content = String::new();
     let mut calls: Vec<Value> = Vec::new();
-    let mut last = Value::Null;
-    for line in t.lines().filter(|l| !l.trim().is_empty()) {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+    let mut finish = Value::Null;
+    for line in t.lines() {
+        let Some(d) = line.trim().strip_prefix("data:") else { continue };
+        let d = d.trim();
+        if d == "[DONE]" {
+            break;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(d) else { continue };
         if v.get("error").is_some() {
             return v;
         }
-        if let Some(r) = v.get("response").and_then(Value::as_str) {
-            text.push_str(r);
+        let Some(ch) = v["choices"].get(0) else { continue };
+        let delta = &ch["delta"];
+        if let Some(c) = delta["content"].as_str() {
+            content.push_str(c);
         }
-        // `/api/chat`: the text comes in `message.content`, tool calls in `message.tool_calls` (usually in one piece).
-        if let Some(m) = v.get("message") {
-            if let Some(c) = m.get("content").and_then(Value::as_str) { said.push_str(c); }
-            if let Some(tc) = m.get("tool_calls").and_then(Value::as_array) { calls.extend(tc.iter().cloned()); }
+        for tc in delta["tool_calls"].as_array().into_iter().flatten() {
+            let i = tc["index"].as_u64().unwrap_or(calls.len().saturating_sub(1) as u64) as usize;
+            while calls.len() <= i {
+                calls.push(json!({ "id": "", "type": "function", "function": { "name": "", "arguments": "" } }));
+            }
+            let c = &mut calls[i];
+            if let Some(id) = tc["id"].as_str() { c["id"] = json!(id); }
+            if let Some(n) = tc["function"]["name"].as_str() {
+                let name = format!("{}{n}", c["function"]["name"].as_str().unwrap_or(""));
+                c["function"]["name"] = json!(name);
+            }
+            match &tc["function"]["arguments"] {
+                Value::String(a) => {
+                    let args = format!("{}{a}", c["function"]["arguments"].as_str().unwrap_or(""));
+                    c["function"]["arguments"] = json!(args);
+                }
+                Value::Object(_) => c["function"]["arguments"] = json!(tc["function"]["arguments"].to_string()),
+                _ => {}
+            }
         }
-        last = v;
+        if !ch["finish_reason"].is_null() {
+            finish = ch["finish_reason"].clone();
+        }
     }
-    if last.is_null() {
-        return Value::Null;
-    }
-    if last.get("message").is_some() {
-        last["message"] = json!({ "role": "assistant", "content": said, "tool_calls": calls });
-    } else {
-        last["response"] = Value::String(text);
-    }
-    last
+    json!({ "content": content, "tool_calls": calls, "finish_reason": finish })
 }
 
 /// One answer from the model for a system instruction and a prompt. Low temperature: facts, not flourish.
@@ -287,11 +330,11 @@ async fn ask(system: &str, prompt: &str, images: &[String], schema: Option<&Valu
         body["format"] = f.clone();
     }
     // A computer without a GPU can take a few minutes for a one-page letter.
-    let (mut status, mut v) = request(&url(), "POST", "/api/generate", Some(&body), Duration::from_secs(wait)).await?;
+    let (mut status, mut v) = request(&url(), "POST", "/api/generate", Some(&body), key().as_deref(), Duration::from_secs(wait)).await?;
     if status == 400 && v.get("error").and_then(Value::as_str).is_some_and(|e| e.to_lowercase().contains("think")) {
         // An Ollama that doesn't know the `think` option: ask again without it.
         body.as_object_mut().map(|o| o.remove("think"));
-        (status, v) = request(&url(), "POST", "/api/generate", Some(&body), Duration::from_secs(wait)).await?;
+        (status, v) = request(&url(), "POST", "/api/generate", Some(&body), key().as_deref(), Duration::from_secs(wait)).await?;
     }
     if status == 404 {
         return Err(AiError::NoModel);
@@ -334,10 +377,10 @@ pub async fn chat(model: &str, messages: &[Value], tools: &Value, ctx: u32) -> R
         "options": { "temperature": 0.0, "num_ctx": ctx, "num_predict": 900 },
     });
     let wait = Duration::from_secs(240);
-    let (mut status, mut v) = request(&url(), "POST", "/api/chat", Some(&body), wait).await.map_err(ChatError::Ai)?;
+    let (mut status, mut v) = request(&url(), "POST", "/api/chat", Some(&body), key().as_deref(), wait).await.map_err(ChatError::Ai)?;
     if status == 400 && err_text(&v).contains("think") && !err_text(&v).contains("tools") {
         body.as_object_mut().map(|o| o.remove("think"));
-        (status, v) = request(&url(), "POST", "/api/chat", Some(&body), wait).await.map_err(ChatError::Ai)?;
+        (status, v) = request(&url(), "POST", "/api/chat", Some(&body), key().as_deref(), wait).await.map_err(ChatError::Ai)?;
     }
     if status == 404 && !err_text(&v).contains("tools") {
         return Err(ChatError::Ai(AiError::NoModel));
@@ -387,13 +430,13 @@ pub async fn check(url: &str, model: &str) -> Value {
     if parse(url).is_none() {
         return json!({ "available": false, "reason": "not_local", "url": url, "model": model, "models": [] });
     }
-    let models: Vec<String> = match request(url, "GET", "/api/tags", None, Duration::from_secs(5)).await {
+    let models: Vec<String> = match request(url, "GET", "/api/tags", None, key().as_deref(), Duration::from_secs(5)).await {
         Ok((200, v)) => v.get("models").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).collect()).unwrap_or_default(),
         Ok(_) => vec![],
         Err(AiError::Offline) => return json!({ "available": false, "reason": "offline", "url": url, "model": model, "models": [] }),
         Err(_) => vec![],
     };
-    match request(url, "POST", "/api/show", Some(&json!({ "model": model })), Duration::from_secs(5)).await {
+    match request(url, "POST", "/api/show", Some(&json!({ "model": model })), key().as_deref(), Duration::from_secs(5)).await {
         Ok((200, _)) => json!({ "available": true, "url": url, "model": model, "models": models }),
         Ok((404, _)) => json!({ "available": false, "reason": "no_model", "url": url, "model": model, "models": models }),
         Err(AiError::Offline) => json!({ "available": false, "reason": "offline", "url": url, "model": model, "models": [] }),
@@ -433,28 +476,35 @@ mod tests {
         assert_eq!(normalise(""), None);
     }
     #[test]
-    fn streamed_answers_are_joined() {
-        let body = "{\"response\":\"Ol\",\"done\":false}\n{\"response\":\"á\",\"done\":false}\n{\"response\":\"\",\"done\":true,\"eval_count\":2}\n";
-        let v = super::merge_stream(body);
-        assert_eq!(v["response"], "Olá");
-        assert_eq!(v["eval_count"], 2);
-        assert_eq!(super::merge_stream("{\"response\":\"x\"}\n{\"error\":\"boom\"}")["error"], "boom");
-        assert_eq!(super::merge_stream("{\"models\":[]}")["models"], serde_json::json!([]));
+    fn sse_text_is_joined() {
+        let b = "data: {\"choices\":[{\"delta\":{\"content\":\"Ol\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hmm\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"á\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        let v = super::join_sse(b);
+        assert_eq!(v["content"], "Olá");
+        assert_eq!(v["finish_reason"], "stop");
     }
     #[test]
-    fn chat_answers_are_joined() {
-        let body = "{\"message\":{\"role\":\"assistant\",\"content\":\"Ol\"},\"done\":false}\n{\"message\":{\"role\":\"assistant\",\"content\":\"á\",\"tool_calls\":[{\"function\":{\"name\":\"agenda\",\"arguments\":{\"from\":\"2026-11-14\"}}}]},\"done\":false}\n{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n";
-        let out = super::chat_out(&super::merge_stream(body));
-        assert_eq!(out.content, "Olá");
-        assert_eq!(out.calls, vec![("agenda".to_string(), serde_json::json!({ "from": "2026-11-14" }))]);
-        // A call written as text (some models do that) still counts.
-        let v = serde_json::json!({ "message": { "content": "<tool_call>{\"name\": \"search_patients\", \"arguments\": {\"query\": \"Celestina\"}}</tool_call>" } });
-        let out = super::chat_out(&v);
-        assert_eq!(out.calls[0].0, "search_patients");
-        assert!(out.content.is_empty());
-        // Arguments as a JSON string.
-        let v = serde_json::json!({ "message": { "content": "", "tool_calls": [{ "function": { "name": "x", "arguments": "{\"a\":1}" } }] } });
-        assert_eq!(super::chat_out(&v).calls[0].1["a"], 1);
+    fn sse_tool_call_fragments_are_joined() {
+        let b = concat!(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"agenda\",\"arguments\":\"{\\\"fr\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"om\\\":\\\"2026-12-05\\\"}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n");
+        let v = super::join_sse(b);
+        assert_eq!(v["tool_calls"][0]["function"]["arguments"], "{\"from\":\"2026-12-05\"}");
+        assert_eq!(v["tool_calls"][0]["id"], "c1");
+        assert_eq!(v["tool_calls"][1]["function"]["name"], "x");
+        assert_eq!(v["finish_reason"], "tool_calls");
+    }
+    #[test]
+    fn sse_error_wins() {
+        assert!(super::join_sse("{\"error\":{\"code\":503,\"message\":\"Loading model\"}}")["error"].is_object());
+        assert!(super::join_sse("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: {\"error\":{\"message\":\"boom\"}}\n\n")["error"].is_object());
+        assert_eq!(super::join_sse("{\"data\":[{\"id\":\"m\"}]}")["data"][0]["id"], "m");
+    }
+    #[test]
+    fn chunked_bodies_are_decoded() {
+        assert_eq!(super::dechunk("5\r\nhello\r\n0\r\n\r\n"), "hello");
+        assert_eq!(super::dechunk("3;x=1\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), "abcde");
     }
     #[test]
     fn default_port_is_8081() {
