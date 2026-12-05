@@ -311,43 +311,75 @@ pub async fn generate_json(system: &str, prompt: &str, images: &[String], schema
     json_object(&out)
 }
 
-/// `images`: base64 JPEG/PNG/WebP, for models that read pictures (receipts).
-async fn ask(system: &str, prompt: &str, images: &[String], schema: Option<&Value>, long: Long) -> Result<String, AiError> {
-    // Streamed, so that if we stop waiting (timeout) the connection closes and Ollama stops generating at once —
-    // a non-streamed request kept the AI computer busy long after the app had given up (9 Nov 2026).
-    // num_predict caps the length: a structured answer can otherwise run on forever.
-    // think: false — gemma4 is a "thinking" model: left on, it thinks first (slowly) and, asked for JSON, can think
-    // without end. Off, the assistant answered in 3 s on the AI PC (9 Nov 2026). Models that don't think ignore it.
-    let (ctx, wait) = match long { Long::No => (8192, 300), Long::Ctx(c) => (c.clamp(8192, 32768), 600) };
+/// The MIME type of a base64 picture, from its first bytes (JPEG unless it looks like PNG or WebP).
+fn image_mime(b64: &str) -> &'static str {
+    if b64.starts_with("iVBOR") { "image/png" } else if b64.starts_with("UklGR") { "image/webp" } else { "image/jpeg" }
+}
+
+/// Thinking off: Gemma 4 / Qwen 3 think first (slowly) when left on and, asked for JSON, can think without end.
+/// Off, the assistant answered in 3 s on the AI PC (9 Nov 2026). Templates without the switch ignore it.
+fn no_thinking() -> Value {
+    json!({ "enable_thinking": false })
+}
+
+/// The request for one answer: system + user message (with pictures as data URLs), a JSON schema if given.
+/// max_tokens caps the length (a structured answer can otherwise run on forever). Streamed, so that if we stop
+/// waiting (timeout) the connection closes and the server stops generating at once (9 Nov 2026).
+fn ask_body(system: &str, prompt: &str, images: &[String], schema: Option<&Value>, _long: Long) -> Value {
+    let user = if images.is_empty() {
+        json!(prompt)
+    } else {
+        let mut parts = vec![json!({ "type": "text", "text": prompt })];
+        parts.extend(images.iter().map(|i| json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{i}", image_mime(i)) } })));
+        Value::Array(parts)
+    };
     let mut body = json!({
-        "model": model(), "system": system, "prompt": prompt, "stream": true, "think": false,
-        "options": { "temperature": if schema.is_some() { 0.0 } else { 0.3 }, "num_ctx": ctx, "num_predict": if schema.is_some() { 700 } else { 2500 } },
+        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
+        "stream": true,
+        "temperature": if schema.is_some() { 0.0 } else { 0.3 },
+        "max_tokens": if schema.is_some() { 700 } else { 2500 },
+        "chat_template_kwargs": no_thinking(),
     });
-    if !images.is_empty() {
-        body["images"] = json!(images);
+    let m = model();
+    if !m.is_empty() {
+        body["model"] = json!(m);
     }
     if let Some(f) = schema {
-        body["format"] = f.clone();
+        body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": "answer", "schema": f, "strict": true } });
     }
-    // A computer without a GPU can take a few minutes for a one-page letter.
-    let (mut status, mut v) = request(&url(), "POST", "/api/generate", Some(&body), key().as_deref(), Duration::from_secs(wait)).await?;
-    if status == 400 && v.get("error").and_then(Value::as_str).is_some_and(|e| e.to_lowercase().contains("think")) {
-        // An Ollama that doesn't know the `think` option: ask again without it.
-        body.as_object_mut().map(|o| o.remove("think"));
-        (status, v) = request(&url(), "POST", "/api/generate", Some(&body), key().as_deref(), Duration::from_secs(wait)).await?;
+    body
+}
+
+fn err_text(v: &Value) -> String {
+    let e = &v["error"];
+    let t = e.as_str().map(str::to_string).unwrap_or_else(|| format!("{} {}", e["type"].as_str().unwrap_or(""), e["message"].as_str().unwrap_or("")));
+    t.to_lowercase()
+}
+
+/// A failed answer → what went wrong. `images`: pictures were sent (so "not supported" means no vision).
+fn classify(status: u16, v: &Value, images: bool) -> AiError {
+    let e = err_text(v);
+    match status {
+        401 | 403 => AiError::BadKey,
+        503 => AiError::Busy,
+        404 if e.contains("model") => AiError::NoModel,
+        _ if e.contains("context") && (e.contains("exceed") || e.contains("too long") || e.contains("length")) => AiError::TooLong,
+        _ if images && (e.contains("image") || e.contains("vision") || e.contains("mmproj") || e.contains("multimodal")) => AiError::NoVision,
+        _ => AiError::Failed,
     }
-    if status == 404 {
-        return Err(AiError::NoModel);
+}
+
+/// `images`: base64 JPEG/PNG/WebP, for models that read pictures (receipts).
+async fn ask(system: &str, prompt: &str, images: &[String], schema: Option<&Value>, long: Long) -> Result<String, AiError> {
+    // The server's context is fixed when it starts; a long job only waits longer. A computer without a GPU can take
+    // a few minutes for a one-page letter.
+    let wait = match long { Long::No => 300, Long::Ctx(_) => 600 };
+    let body = ask_body(system, prompt, images, schema, long);
+    let (status, v) = request(&url(), "POST", "/v1/chat/completions", Some(&body), key().as_deref(), Duration::from_secs(wait)).await?;
+    if status != 200 || v.get("error").is_some() {
+        return Err(classify(status, &v, !images.is_empty()));
     }
-    if status != 200 {
-        // Ollama answers 400/500 with "…does not support images…" (or similar) for a text-only model.
-        let msg = v.get("error").and_then(Value::as_str).unwrap_or("").to_lowercase();
-        if !images.is_empty() && (msg.contains("image") || msg.contains("vision") || msg.contains("multimodal")) {
-            return Err(AiError::NoVision);
-        }
-        return Err(AiError::Failed);
-    }
-    let out = v.get("response").and_then(Value::as_str).ok_or(AiError::Failed)?;
+    let out = v["content"].as_str().or_else(|| v["choices"][0]["message"]["content"].as_str()).ok_or(AiError::Failed)?;
     // Some models think out loud between <think> tags first: keep only the answer.
     let out = match out.rfind("</think>") { Some(i) => &out[i + 8..], None => out };
     let out = out.trim();
@@ -394,9 +426,6 @@ pub async fn chat(model: &str, messages: &[Value], tools: &Value, ctx: u32) -> R
     Ok(chat_out(&v))
 }
 
-fn err_text(v: &Value) -> String {
-    v.get("error").and_then(Value::as_str).unwrap_or("").to_lowercase()
-}
 
 /// The text and tool calls of a (joined) chat answer. Some models write the call as JSON text instead of a real
 /// tool call ("{"name": "agenda", "arguments": {…}}", sometimes inside <tool_call> tags): that counts too.
@@ -452,6 +481,7 @@ pub async fn status() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{is_local, model_ok, normalise};
+    use serde_json::json;
     #[test]
     fn only_local_addresses() {
         for ok in ["localhost", "127.0.0.1", "192.168.1.64", "10.0.0.2", "172.18.0.5", "100.68.180.126"] {
@@ -521,6 +551,39 @@ mod tests {
         assert_eq!(super::env_url_from(|k| (k == "OLLAMA_URL").then(|| "http://ollama:11434".to_string())), "");
         assert_eq!(super::env_model_from(|k| (k == "OLLAMA_MODEL").then(|| "gemma3:12b".to_string())), "gemma3:12b");
         assert_eq!(super::env_model_from(|_| None), "");
+    }
+    #[test]
+    fn ask_body_json_and_images() {
+        let b = super::ask_body("S", "P", &["QUJD".into(), "iVBORw0".into()], Some(&json!({"type":"object"})), super::Long::No);
+        assert_eq!(b["messages"][0], json!({"role":"system","content":"S"}));
+        assert_eq!(b["messages"][1]["content"][0], json!({"type":"text","text":"P"}));
+        assert_eq!(b["messages"][1]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,QUJD");
+        assert_eq!(b["messages"][1]["content"][2]["image_url"]["url"], "data:image/png;base64,iVBORw0");
+        assert_eq!(b["response_format"]["type"], "json_schema");
+        assert_eq!(b["response_format"]["json_schema"]["schema"], json!({"type":"object"}));
+        assert_eq!(b["max_tokens"], 700);
+        assert_eq!(b["temperature"], 0.0);
+        assert_eq!(b["stream"], true);
+        assert_eq!(b["chat_template_kwargs"]["enable_thinking"], false);
+    }
+    #[test]
+    fn ask_body_text() {
+        let b = super::ask_body("S", "P", &[], None, super::Long::Ctx(20000));
+        assert_eq!(b["max_tokens"], 2500);
+        assert_eq!(b["temperature"], 0.3);
+        assert_eq!(b["messages"][1]["content"], "P");
+        assert!(b.get("response_format").is_none());
+    }
+    #[test]
+    fn errors_map() {
+        use super::{classify, AiError};
+        assert!(matches!(classify(401, &json!({}), false), AiError::BadKey));
+        assert!(matches!(classify(503, &json!({"error":{"message":"Loading model"}}), false), AiError::Busy));
+        assert!(matches!(classify(400, &json!({"error":{"type":"exceed_context_size_error","message":"the request exceeds the available context size"}}), false), AiError::TooLong));
+        assert!(matches!(classify(500, &json!({"error":{"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"}}), true), AiError::NoVision));
+        assert!(matches!(classify(500, &json!({"error":{"message":"image input is not supported"}}), false), AiError::Failed));
+        assert!(matches!(classify(404, &json!({"error":{"message":"model \"x\" not found"}}), false), AiError::NoModel));
+        assert!(matches!(classify(500, &json!({}), false), AiError::Failed));
     }
     #[test]
     fn model_names() {
