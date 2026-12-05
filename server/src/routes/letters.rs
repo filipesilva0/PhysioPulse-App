@@ -692,7 +692,7 @@ fn ai_input(r: &AiSettingsReq) -> ApiResult<(Option<String>, Option<String>)> {
 pub async fn ai_test(a: Auth, Json(r): Json<AiSettingsReq>) -> ApiResult<Json<Value>> {
     a.require(&["owner"])?;
     let (url, model) = ai_input(&r)?;
-    Ok(Json(ai::check(&url.unwrap_or_else(ai::env_url), &model.unwrap_or_else(ai::env_model)).await))
+    Ok(Json(ai::check(&url.unwrap_or_else(ai::env_url), &model.unwrap_or_else(ai::env_model), ai::key().as_deref(), true).await))
 }
 
 /// Owner: save the address and model (empty = go back to the server's settings). Logged (address only).

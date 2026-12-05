@@ -283,7 +283,9 @@ pub async fn generate(system: &str, prompt: &str) -> Result<String, AiError> {
 #[derive(Clone, Copy)]
 pub enum Long {
     No,
-    /// Context size in tokens (8192–32768) for a long prompt such as a session transcript.
+    /// Context size in tokens (8192–32768) a long prompt such as a session transcript needs. The server's context
+    /// is fixed when it starts, so today this only means "wait longer"; kept so callers say what they need.
+    #[allow(dead_code)]
     Ctx(u32),
 }
 
@@ -395,49 +397,69 @@ pub struct ChatOut { pub content: String, pub calls: Vec<(String, Value)> }
 
 pub enum ChatError {
     Ai(AiError),
-    /// The chosen model can't use tools (Ollama: "… does not support tools").
+    /// The server can't use tools (llama-server without --jinja, or a template without tools).
     NoTools,
 }
 
-/// One step of a conversation with tools (Ollama `/api/chat`). `messages` as Ollama takes them
-/// (`{role, content}`, assistant `tool_calls`, `{role: "tool", content, tool_name}`), `tools` in its function format.
-/// Temperature 0: the assistant looks things up and fills in details, it doesn't write prose.
-pub async fn chat(model: &str, messages: &[Value], tools: &Value, ctx: u32) -> Result<ChatOut, ChatError> {
-    let ctx = ctx.clamp(8192, 32768);
+/// The assistant's messages (Ollama's shape, as `routes/agent.rs` builds them: assistant `tool_calls` with object
+/// arguments, `{role: "tool", content, tool_name}`) → OpenAI's: each call gets an id (`call_<n>`, counted across the
+/// conversation) and string arguments; each tool answer, in order, points back to its call's id.
+fn openai_messages(messages: &[Value]) -> Vec<Value> {
+    let mut n = 0usize;
+    let mut waiting: std::collections::VecDeque<String> = Default::default();
+    messages.iter().map(|m| match m["role"].as_str() {
+        Some("assistant") if m["tool_calls"].as_array().is_some_and(|a| !a.is_empty()) => {
+            let calls: Vec<Value> = m["tool_calls"].as_array().unwrap().iter().map(|c| {
+                let id = format!("call_{n}");
+                n += 1;
+                waiting.push_back(id.clone());
+                let args = match &c["function"]["arguments"] { Value::String(s) => s.clone(), Value::Null => "{}".into(), a => a.to_string() };
+                json!({ "id": id, "type": "function", "function": { "name": c["function"]["name"], "arguments": args } })
+            }).collect();
+            json!({ "role": "assistant", "content": m["content"].as_str().unwrap_or(""), "tool_calls": calls })
+        }
+        Some("tool") => {
+            let id = waiting.pop_front().unwrap_or_else(|| { let id = format!("call_{n}"); n += 1; id });
+            json!({ "role": "tool", "tool_call_id": id, "content": m["content"] })
+        }
+        Some("assistant") => json!({ "role": "assistant", "content": m["content"] }),
+        _ => m.clone(),
+    }).collect()
+}
+
+/// One step of a conversation with tools (`/v1/chat/completions` with `tools`). `messages` as `openai_messages`
+/// takes them, `tools` in the OpenAI function format. Temperature 0: the assistant looks things up and fills in
+/// details, it doesn't write prose. `_ctx` is what the step needs; the server's context is fixed (too small = TooLong).
+pub async fn chat(model: &str, messages: &[Value], tools: &Value, _ctx: u32) -> Result<ChatOut, ChatError> {
     let mut body = json!({
-        "model": model, "messages": messages, "tools": tools, "stream": true, "think": false,
-        "options": { "temperature": 0.0, "num_ctx": ctx, "num_predict": 900 },
+        "messages": openai_messages(messages), "tools": tools, "stream": true,
+        "temperature": 0.0, "max_tokens": 900, "chat_template_kwargs": no_thinking(),
     });
-    let wait = Duration::from_secs(240);
-    let (mut status, mut v) = request(&url(), "POST", "/api/chat", Some(&body), key().as_deref(), wait).await.map_err(ChatError::Ai)?;
-    if status == 400 && err_text(&v).contains("think") && !err_text(&v).contains("tools") {
-        body.as_object_mut().map(|o| o.remove("think"));
-        (status, v) = request(&url(), "POST", "/api/chat", Some(&body), key().as_deref(), wait).await.map_err(ChatError::Ai)?;
+    if !model.is_empty() {
+        body["model"] = json!(model);
     }
-    if status == 404 && !err_text(&v).contains("tools") {
-        return Err(ChatError::Ai(AiError::NoModel));
-    }
-    if err_text(&v).contains("does not support tools") || err_text(&v).contains("tools are not supported") {
-        return Err(ChatError::NoTools);
-    }
-    if status != 200 {
-        return Err(ChatError::Ai(AiError::Failed));
+    let (status, v) = request(&url(), "POST", "/v1/chat/completions", Some(&body), key().as_deref(), Duration::from_secs(240)).await.map_err(ChatError::Ai)?;
+    if status != 200 || v.get("error").is_some() {
+        let e = err_text(&v);
+        if status != 401 && status != 503 && (e.contains("tools") || e.contains("jinja") || e.contains("tool call")) {
+            return Err(ChatError::NoTools);
+        }
+        return Err(ChatError::Ai(classify(status, &v, false)));
     }
     Ok(chat_out(&v))
 }
 
-
-/// The text and tool calls of a (joined) chat answer. Some models write the call as JSON text instead of a real
-/// tool call ("{"name": "agenda", "arguments": {…}}", sometimes inside <tool_call> tags): that counts too.
+/// The text and tool calls of a joined answer (`join_sse`). Some models write the call as JSON text instead of a
+/// real tool call ("{"name": "agenda", "arguments": {…}}", sometimes inside <tool_call> tags): that counts too.
 fn chat_out(v: &Value) -> ChatOut {
-    let msg = &v["message"];
-    let mut calls: Vec<(String, Value)> = msg["tool_calls"].as_array().map(|a| a.iter().filter_map(|c| {
+    let mut calls: Vec<(String, Value)> = v["tool_calls"].as_array().map(|a| a.iter().filter_map(|c| {
         let f = &c["function"];
         let name = f["name"].as_str()?.trim().to_string();
+        if name.is_empty() { return None; }
         let args = match &f["arguments"] { Value::String(s) => serde_json::from_str(s).unwrap_or(json!({})), Value::Object(_) => f["arguments"].clone(), _ => json!({}) };
         Some((name, args))
     }).collect()).unwrap_or_default();
-    let raw = msg["content"].as_str().unwrap_or("");
+    let raw = v["content"].as_str().unwrap_or("");
     let raw = match raw.rfind("</think>") { Some(i) => &raw[i + 8..], None => raw };
     let mut content = raw.trim().to_string();
     if calls.is_empty() {
@@ -453,29 +475,53 @@ fn chat_out(v: &Value) -> ChatOut {
     ChatOut { content, calls }
 }
 
-/// Is Ollama reachable at `url`, and does it have `model`? Also lists the models it has (for the picker).
-/// `{available, url, model, reason?, models}` — reason: not_local | offline | no_model | error.
-pub async fn check(url: &str, model: &str) -> Value {
+/// Is the AI server reachable at `url`, does it take `key`, and which models does it have? (For the picker.)
+/// `{available, url, model, models, reason?, vision?, tools?}` — reason: not_local | offline | bad_key | busy |
+/// no_model | error. `deep` (Test Connection): also whether the model reads pictures (`/props`; null = unknown) and
+/// whether it calls tools (one tiny request).
+pub async fn check(url: &str, model: &str, key: Option<&str>, deep: bool) -> Value {
+    let fail = |reason: &str, models: &[String]| json!({ "available": false, "reason": reason, "url": url, "model": model, "models": models });
     if parse(url).is_none() {
-        return json!({ "available": false, "reason": "not_local", "url": url, "model": model, "models": [] });
+        return fail(if url.is_empty() { "offline" } else { "not_local" }, &[]);
     }
-    let models: Vec<String> = match request(url, "GET", "/api/tags", None, key().as_deref(), Duration::from_secs(5)).await {
-        Ok((200, v)) => v.get("models").and_then(Value::as_array).map(|a| a.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).collect()).unwrap_or_default(),
-        Ok(_) => vec![],
-        Err(AiError::Offline) => return json!({ "available": false, "reason": "offline", "url": url, "model": model, "models": [] }),
-        Err(_) => vec![],
+    let t = Duration::from_secs(5);
+    let models: Vec<String> = match request(url, "GET", "/v1/models", None, key, t).await {
+        Ok((200, v)) => v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        Ok((401 | 403, _)) => return fail("bad_key", &[]),
+        Ok((503, _)) => return fail("busy", &[]),
+        Ok(_) => return fail("error", &[]),
+        Err(AiError::Offline) => return fail("offline", &[]),
+        Err(_) => return fail("error", &[]),
     };
-    match request(url, "POST", "/api/show", Some(&json!({ "model": model })), key().as_deref(), Duration::from_secs(5)).await {
-        Ok((200, _)) => json!({ "available": true, "url": url, "model": model, "models": models }),
-        Ok((404, _)) => json!({ "available": false, "reason": "no_model", "url": url, "model": model, "models": models }),
-        Err(AiError::Offline) => json!({ "available": false, "reason": "offline", "url": url, "model": model, "models": [] }),
-        _ => json!({ "available": false, "reason": "error", "url": url, "model": model, "models": models }),
+    if !model.is_empty() && !models.is_empty() && !models.iter().any(|m| m == model) {
+        return fail("no_model", &models);
     }
+    let mut out = json!({ "available": true, "url": url, "model": model, "models": models });
+    if deep {
+        out["vision"] = match request(url, "GET", "/props", None, key, t).await {
+            Ok((200, v)) => v["modalities"]["vision"].as_bool().map(Value::Bool).unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        let mut body = json!({
+            "messages": [{ "role": "user", "content": "Call the ping tool." }],
+            "tools": [{ "type": "function", "function": { "name": "ping", "description": "Answers pong.", "parameters": { "type": "object", "properties": {} } } }],
+            "stream": true, "temperature": 0.0, "max_tokens": 60, "chat_template_kwargs": no_thinking(),
+        });
+        let use_model = if model.is_empty() { models.first().cloned().unwrap_or_default() } else { model.to_string() };
+        if !use_model.is_empty() {
+            body["model"] = json!(use_model);
+        }
+        out["tools"] = match request(url, "POST", "/v1/chat/completions", Some(&body), key, Duration::from_secs(60)).await {
+            Ok((200, v)) if v.get("error").is_none() => json!(chat_out(&v).calls.iter().any(|(n, _)| n == "ping")),
+            _ => json!(false),
+        };
+    }
+    out
 }
 
 /// Is the AI in use reachable, and is the model there? (For Settings and the letter sheet.)
 pub async fn status() -> Value {
-    check(&url(), &model()).await
+    check(&url(), &model(), key().as_deref(), false).await
 }
 
 #[cfg(test)]
@@ -584,6 +630,35 @@ mod tests {
         assert!(matches!(classify(500, &json!({"error":{"message":"image input is not supported"}}), false), AiError::Failed));
         assert!(matches!(classify(404, &json!({"error":{"message":"model \"x\" not found"}}), false), AiError::NoModel));
         assert!(matches!(classify(500, &json!({}), false), AiError::Failed));
+    }
+    #[test]
+    fn messages_get_tool_ids() {
+        let m = vec![json!({"role":"user","content":"q"}),
+            json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"agenda","arguments":{"from":"2026-12-05"}}},{"function":{"name":"x","arguments":{}}}]}),
+            json!({"role":"tool","tool_name":"agenda","name":"agenda","content":"ok"}),
+            json!({"role":"tool","tool_name":"x","name":"x","content":"ok2"}),
+            json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"agenda","arguments":{}}}]}),
+            json!({"role":"tool","tool_name":"agenda","name":"agenda","content":"ok3"})];
+        let o = super::openai_messages(&m);
+        assert_eq!(o[0], json!({"role":"user","content":"q"}));
+        assert_eq!(o[1]["tool_calls"][0]["id"], "call_0");
+        assert_eq!(o[1]["tool_calls"][0]["type"], "function");
+        assert_eq!(o[1]["tool_calls"][0]["function"]["arguments"], "{\"from\":\"2026-12-05\"}");
+        assert_eq!(o[2], json!({"role":"tool","tool_call_id":"call_0","content":"ok"}));
+        assert_eq!(o[3], json!({"role":"tool","tool_call_id":"call_1","content":"ok2"}));
+        assert_eq!(o[4]["tool_calls"][0]["id"], "call_2");
+        assert_eq!(o[5]["tool_call_id"], "call_2");
+    }
+    #[test]
+    fn chat_out_reads_joined_sse() {
+        let v = json!({"content":"","tool_calls":[{"id":"c1","function":{"name":"agenda","arguments":"{\"a\":1}"}}]});
+        assert_eq!(super::chat_out(&v).calls, vec![("agenda".to_string(), json!({"a":1}))]);
+        let v = json!({"content":"<tool_call>{\"name\":\"search_patients\",\"arguments\":{\"query\":\"C\"}}</tool_call>","tool_calls":[]});
+        let out = super::chat_out(&v);
+        assert_eq!(out.calls[0].0, "search_patients");
+        assert!(out.content.is_empty());
+        let v = json!({"content":"<think>x</think> Olá","tool_calls":[]});
+        assert_eq!(super::chat_out(&v).content, "Olá");
     }
     #[test]
     fn model_names() {
