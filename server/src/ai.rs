@@ -193,29 +193,34 @@ async fn request(url: &str, method: &str, path: &str, body: Option<&Value>, key:
         Ok::<_, AiError>(buf)
     };
     let buf = tokio::time::timeout(timeout, run).await.map_err(|_| AiError::Failed)??;
-    let text = String::from_utf8_lossy(&buf);
-    let (head, body) = text.split_once("\r\n\r\n").ok_or(AiError::Failed)?;
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or(AiError::Failed)?;
+    let head = String::from_utf8_lossy(&buf[..split]).to_ascii_lowercase();
+    let raw = &buf[split + 4..];
     let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or(AiError::Failed)?;
-    let chunked = head.lines().any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
-    let body = if chunked { dechunk(body) } else { body.to_string() };
-    Ok((status, join_sse(&body)))
+    let chunked = head.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"));
+    // Chunk sizes count bytes: undo the chunking on the bytes, then decode (a character can be split across chunks).
+    let body = if chunked { dechunk(raw) } else { raw.to_vec() };
+    Ok((status, join_sse(&String::from_utf8_lossy(&body))))
 }
 
-/// A `Transfer-Encoding: chunked` body → the plain body.
-fn dechunk(body: &str) -> String {
-    let mut out = String::new();
+/// A `Transfer-Encoding: chunked` body → the plain body (bytes).
+fn dechunk(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
     let mut rest = body;
-    while let Some((size_line, after)) = rest.split_once("\r\n") {
+    loop {
+        let Some(eol) = rest.windows(2).position(|w| w == b"\r\n") else { break };
+        let size_line = String::from_utf8_lossy(&rest[..eol]);
         let Ok(n) = usize::from_str_radix(size_line.split(';').next().unwrap_or("").trim(), 16) else { break };
-        if n == 0 || after.len() < n {
-            if n != 0 { out.push_str(after); }
+        let after = &rest[eol + 2..];
+        if n == 0 {
             break;
         }
-        // Sizes count bytes; split on a byte index that is a char boundary (the server never splits UTF-8 badly
-        // in practice, but a lossy decode may have; fall back to the rest).
-        let Some(chunk) = after.get(..n) else { out.push_str(after); break };
-        out.push_str(chunk);
-        rest = after[n..].strip_prefix("\r\n").unwrap_or(&after[n..]);
+        if after.len() < n {
+            out.extend_from_slice(after);
+            break;
+        }
+        out.extend_from_slice(&after[..n]);
+        rest = after[n..].strip_prefix(b"\r\n").unwrap_or(&after[n..]);
     }
     out
 }
@@ -226,14 +231,20 @@ fn dechunk(body: &str) -> String {
 /// (`/v1/models`, an error page) comes back parsed as it is (Null if it isn't JSON).
 fn join_sse(body: &str) -> Value {
     let t = body.trim();
-    if !t.starts_with("data:") {
+    if !t.starts_with("data:") && !t.starts_with("error:") {
         return serde_json::from_str(t).unwrap_or(Value::Null);
     }
     let mut content = String::new();
     let mut calls: Vec<Value> = Vec::new();
     let mut finish = Value::Null;
     for line in t.lines() {
-        let Some(d) = line.trim().strip_prefix("data:") else { continue };
+        let line = line.trim();
+        // Older llama-server builds send a failure mid-stream as an `error:` line.
+        if let Some(e) = line.strip_prefix("error:") {
+            let e: Value = serde_json::from_str(e.trim()).unwrap_or_else(|_| json!(e.trim()));
+            return if e.get("error").is_some() { e } else { json!({ "error": e }) };
+        }
+        let Some(d) = line.strip_prefix("data:") else { continue };
         let d = d.trim();
         if d == "[DONE]" {
             break;
@@ -381,8 +392,17 @@ async fn ask(system: &str, prompt: &str, images: &[String], schema: Option<&Valu
     if status != 200 || v.get("error").is_some() {
         return Err(classify(status, &v, !images.is_empty()));
     }
+    answer_text(&v)
+}
+
+/// The text of a joined answer. Cut off for length (the server's context or max_tokens ran out) = TooLong, never a
+/// silently shortened draft. Some models think out loud between <think> tags first: keep only the answer.
+fn answer_text(v: &Value) -> Result<String, AiError> {
+    let finish = v["finish_reason"].as_str().or_else(|| v["choices"][0]["finish_reason"].as_str());
+    if finish == Some("length") {
+        return Err(AiError::TooLong);
+    }
     let out = v["content"].as_str().or_else(|| v["choices"][0]["message"]["content"].as_str()).ok_or(AiError::Failed)?;
-    // Some models think out loud between <think> tags first: keep only the answer.
     let out = match out.rfind("</think>") { Some(i) => &out[i + 8..], None => out };
     let out = out.trim();
     if out.is_empty() { Err(AiError::Failed) } else { Ok(out.to_string()) }
@@ -446,7 +466,11 @@ pub async fn chat(model: &str, messages: &[Value], tools: &Value, _ctx: u32) -> 
         }
         return Err(ChatError::Ai(classify(status, &v, false)));
     }
-    Ok(chat_out(&v))
+    let out = chat_out(&v);
+    if out.calls.is_empty() && v["finish_reason"].as_str() == Some("length") {
+        return Err(ChatError::Ai(AiError::TooLong));
+    }
+    Ok(out)
 }
 
 /// The text and tool calls of a joined answer (`join_sse`). Some models write the call as JSON text instead of a
@@ -493,15 +517,20 @@ pub async fn check(url: &str, model: &str, key: Option<&str>, deep: bool) -> Val
         Err(AiError::Offline) => return fail("offline", &[]),
         Err(_) => return fail("error", &[]),
     };
+    // llama-server answers /v1/models (and /health) without a key, so the key is checked on /props, which it
+    // protects. Servers without /props (Ollama, LM Studio: 404) are judged by /v1/models alone.
+    let props = match request(url, "GET", "/props", None, key, t).await {
+        Ok((401 | 403, _)) => return fail("bad_key", &[]),
+        Ok((503, _)) => return fail("busy", &[]),
+        Ok((200, v)) => Some(v),
+        _ => None,
+    };
     if !model.is_empty() && !models.iter().any(|m| m == model) {
         return fail("no_model", &models);
     }
     let mut out = json!({ "available": true, "url": url, "model": model, "models": models });
     if deep {
-        out["vision"] = match request(url, "GET", "/props", None, key, t).await {
-            Ok((200, v)) => v["modalities"]["vision"].as_bool().map(Value::Bool).unwrap_or(Value::Null),
-            _ => Value::Null,
-        };
+        out["vision"] = props.as_ref().and_then(|v| v["modalities"]["vision"].as_bool()).map(Value::Bool).unwrap_or(Value::Null);
         let mut body = json!({
             "messages": [{ "role": "user", "content": "Call the ping tool." }],
             "tools": [{ "type": "function", "function": { "name": "ping", "description": "Answers pong.", "parameters": { "type": "object", "properties": {} } } }],
@@ -512,6 +541,7 @@ pub async fn check(url: &str, model: &str, key: Option<&str>, deep: bool) -> Val
             body["model"] = json!(use_model);
         }
         out["tools"] = match request(url, "POST", "/v1/chat/completions", Some(&body), key, Duration::from_secs(60)).await {
+            Ok((401 | 403, _)) => return fail("bad_key", &[]),
             Ok((200, v)) if v.get("error").is_none() => json!(chat_out(&v).calls.iter().any(|(n, _)| n == "ping")),
             _ => json!(false),
         };
@@ -579,8 +609,8 @@ mod tests {
     }
     #[test]
     fn chunked_bodies_are_decoded() {
-        assert_eq!(super::dechunk("5\r\nhello\r\n0\r\n\r\n"), "hello");
-        assert_eq!(super::dechunk("3;x=1\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), "abcde");
+        assert_eq!(super::dechunk(b"5\r\nhello\r\n0\r\n\r\n"), b"hello");
+        assert_eq!(super::dechunk(b"3;x=1\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), b"abcde");
     }
     #[test]
     fn default_port_is_8081() {
@@ -659,6 +689,24 @@ mod tests {
         assert!(out.content.is_empty());
         let v = json!({"content":"<think>x</think> Olá","tool_calls":[]});
         assert_eq!(super::chat_out(&v).content, "Olá");
+    }
+    #[test]
+    fn sse_error_lines_and_length() {
+        // Older llama-server builds send stream errors as an `error:` line.
+        let b = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\nerror: {\"code\":400,\"message\":\"the request exceeds the available context size\",\"type\":\"exceed_context_size_error\"}\n\n";
+        let v = super::join_sse(b);
+        assert!(v["error"].is_object());
+        assert!(matches!(super::classify(200, &v, false), super::AiError::TooLong));
+        let v = super::join_sse("data: {\"choices\":[{\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n");
+        assert!(matches!(super::answer_text(&v), Err(super::AiError::TooLong)));
+        let v = super::join_sse("data: {\"choices\":[{\"delta\":{\"content\":\"<think>a</think> ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+        assert_eq!(super::answer_text(&v).ok().as_deref(), Some("ok"));
+    }
+    #[test]
+    fn chunked_bytes_keep_split_characters() {
+        // "á" is two bytes, split across two chunks.
+        let raw: &[u8] = b"2\r\nO\xc3\r\n2\r\n\xa1!\r\n0\r\n\r\n";
+        assert_eq!(super::dechunk(raw), "Oá!".as_bytes());
     }
     #[test]
     fn model_names() {

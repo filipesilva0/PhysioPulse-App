@@ -7,7 +7,8 @@
 #   fake.headers  -> [{lower-cased header: value}]
 #
 # `script(body)` returns {'content': str} or {'tool_calls': [{'name': str, 'arguments': dict}]} (both allowed), or
-# {'status': int, 'error': {...}} for an error answer. `key`: answer 401 unless the bearer token matches.
+# {'status': int, 'error': {...}} for an error answer. `key`: answer 401 unless the bearer token matches (except
+# /health and /v1/models, which llama-server leaves open).
 # `vision`: what /props says (and whether pictures are refused with llama-server's mmproj message).
 # `status`: answer every request with this status (e.g. 503 = loading / busy).
 import json, threading
@@ -89,7 +90,9 @@ def start(port, models, script, key=None, vision=True, status=200):
 
         def gate(self):
             fake.headers.append({k.lower(): v for k, v in self.headers.items()})
-            if key is not None and self.headers.get('Authorization') != f'Bearer {key}':
+            # Like llama-server: /health and /v1/models answer without the key; everything else needs it.
+            public = self.command == 'GET' and self.path in ('/health', '/v1/health', '/models', '/v1/models')
+            if key is not None and not public and self.headers.get('Authorization') != f'Bearer {key}':
                 self.send_json(401, {'error': {'code': 401, 'message': 'Invalid API Key', 'type': 'authentication_error'}})
                 return False
             if status != 200:

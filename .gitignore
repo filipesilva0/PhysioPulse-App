@@ -18,3 +18,4 @@ Claude outputs/
 server/dist/
 clinica-preview.html
 physiopulse-preview.html
+__pycache__/
