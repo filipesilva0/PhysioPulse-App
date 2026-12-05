@@ -1,3 +1,10 @@
+## 2026-12-05 — Clinic AI over llama.cpp (app 0.22.0, server 0.26.0)
+The owner stopped using Ollama and wants the clinic AI to use llama.cpp from Lotus (DECISIONS 5 Dec). PhysioPulse side done; the Lotus "Share with my network" setting is next (its own plan, in the Lotus repo).
+- Server (`ai.rs`): `/v1/chat/completions` (streamed SSE, tool calls joined by index, JSON schema answers, pictures as data URLs, thinking off) and `/v1/models` + `/props`; optional bearer key sealed in `clinic.ai_key` (migration 0025); `AI_URL` / `AI_MODEL` / `AI_API_KEY` (OLLAMA_* as fallbacks); default port 8081; new errors `ai_bad_key`, `ai_busy`, `ai_too_long`; one shared `ai::app_error`. The assistant-model setting is gone. Compose has no `ollama` service any more.
+- App: Settings › Local AI has Endereço, Modelo (picker, "O que estiver carregado"), Chave (never shown again), Testar ligação (also says if the model can't read pictures or use tools).
+- **Proof:** `cargo test` (63), `tsc` clean, `build:preview`; e2e against `server/tests/fake_llama.py`: e2e_ai 54, e2e_agent 64, e2e_agent_docs 84, e2e_agent_money 61, e2e_agenda 84, e2e_letters 95, e2e_phase4 102, e2e_recording 76, e2e 30. Screenshots light and dark (`/mnt/project-files/llama-cpp-ai/shots/`). **Not yet run against a real llama-server.**
+- **Deploy:** the server must be updated with the app (old app + new server: the assistant-model card fails; new app + old server: no key field).
+
 ## 2026-12-03 — Anamnese read mode, Evolução in Foco (app 0.21.0)
 Batch 5 of the 0.16.1 critique (item 16). Details: DESIGN.md › Read first, then edit.
 - Anamnese opens as a read view with **Editar** per section; the form has Cancelar and Guardar in a bar pinned to the bottom; empty or unsaved anamneses open in the form.

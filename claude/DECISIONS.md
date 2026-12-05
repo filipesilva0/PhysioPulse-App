@@ -323,3 +323,11 @@ Owner: "i want this to be an ios app. use the system navigation, native stack, n
 - *(Chosen by Claude, say if wrong)* Tabs **Hoje · Agenda · Utentes · Definições**; recording starts from an appointment or a patient file (not a tab) and shows as a sheet until it ends. The owner sees devices waiting for approval on Hoje. Booking requests and new appointments stay on the computer.
 - *(Chosen by Claude)* "Abrir no Mapas" for home-visit addresses, behind a confirmation that says Apple Maps gets only the address (or "Copiar morada").
 - **Updates with a free Apple account** (Claude's call): an app installed from Xcode can't replace itself, so Definições › Atualizações checks `ios/version.json` on GitHub and shows until when the install opens; the Mac installs: double-click `ios/Atualizar iPhone.command` (git pull, build, install over cable or Wi-Fi, which also renews the 7 days), optionally every day at 13:00 by itself (`ios/tools/iphone.sh auto-on`). TestFlight (paid account) would let the iPhone update itself.
+
+## 5 Dec 2026 — clinic AI over llama.cpp, shared by Lotus
+- Running the AI on the ZimaOS server itself was asked for, then dropped (owner: "thats fair"): i5-8500T, 16 GB, no usable GPU.
+- "i no longer use ollama. make it so i can use a llama.cpp connection then. i want to use it from the Lotus project." → the server speaks the OpenAI protocol (llama.cpp's `llama-server`; Ollama's `/v1`, LM Studio etc. also work). Ollama's own protocol is dropped.
+- Approach 1 (owner's pick): Lotus gets "Share with my network" (fixed port, LAN, a key), rather than a separate llama-server for the clinic.
+- When Lotus needs the graphics card while sharing: **the clinic comes first** (owner's pick). Lotus chats only with the shared model; making images asks before pausing the clinic's AI.
+- Claude's calls in the approved design: PhysioPulse first, then Lotus; one model for every job (the separate assistant model setting is gone); requests wait in line one at a time.
+- Design: `docs/superpowers/specs/2026-12-05-llamacpp-connection-design.md`.
