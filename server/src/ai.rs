@@ -1,11 +1,14 @@
-//! The clinic's local AI: Ollama, on this server (`docker compose --profile ai`) or on another clinic computer.
+//! The clinic's local AI: a chat server that speaks the OpenAI protocol (`/v1/chat/completions`, `/v1/models`) on a
+//! clinic computer — llama.cpp's `llama-server` (shared by Lotus on the owner's PC), Ollama's `/v1`, LM Studio…
+//! (owner, 5 Dec 2026: "i no longer use ollama. make it so i can use a llama.cpp connection").
 //!
-//! Where it is and which model to use are set by the owner in the app (Settings › Local AI, stored in
-//! `clinic.ai_url` / `clinic.ai_model`); until then the server's OLLAMA_URL / OLLAMA_MODEL are used.
+//! Where it is, which model and the key are set by the owner in the app (Settings › Local AI, stored in
+//! `clinic.ai_url` / `clinic.ai_model` / `clinic.ai_key`, the key sealed with SECRET_KEY); until then the server's
+//! AI_URL / AI_MODEL / AI_API_KEY (or the older OLLAMA_URL / OLLAMA_MODEL) are used. Nothing set = offline.
 //!
-//! Health data never leaves the clinic: the address must be the `ollama` container, this machine or a private
-//! network address over plain HTTP, never the internet. Prompts and answers are never logged.
-//! A minimal HTTP/1.0 client (no extra dependencies): one request, `stream: false`, read to the end.
+//! Health data never leaves the clinic: the address must be this machine or a private network address over plain
+//! HTTP, never the internet. Prompts, answers and the key are never logged.
+//! A minimal HTTP/1.1 client (no extra dependencies): one request, streamed, read to the end.
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -14,39 +17,79 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub enum AiError {
-    /// Ollama isn't running or isn't reachable, or the address isn't a local one.
+    /// The AI server isn't running or isn't reachable, or the address isn't a local one (or none is set).
     Offline,
-    /// The model isn't downloaded yet (`ollama pull <model>`).
+    /// The chosen model isn't the one the server has.
     NoModel,
     /// It took too long or answered something unreadable.
     Failed,
-    /// A picture was sent but the chosen model can't read pictures.
+    /// A picture was sent but the model can't read pictures (no vision file).
     NoVision,
+    /// The server refused the key (401).
+    BadKey,
+    /// The server is loading or paused (503), e.g. Lotus making images.
+    Busy,
+    /// The text is longer than the server's context.
+    TooLong,
 }
 
-/// What the owner chose in the app (None = use the server's environment).
+/// What the app shows when the AI couldn't do a job. `failed` is the job-specific sentence. The app translates by code
+/// (`src/lib/api.ts`); these English texts are for logs of the HTTP exchange and old apps.
+pub fn app_error(e: AiError, failed: &'static str) -> crate::error::AppError {
+    use crate::error::AppError::ConflictWith;
+    match e {
+        AiError::Offline => ConflictWith("ai_offline", "Can’t reach the AI computer. Check it’s on, the AI server is running, and its address in Settings › Local AI.", json!({ "url": url() })),
+        AiError::NoModel => ConflictWith("ai_no_model", "The AI computer doesn’t have the chosen model. Choose the one it has in Settings › Local AI.", json!({ "model": model() })),
+        AiError::NoVision => ConflictWith("ai_no_vision", "The AI model can’t read pictures. Use a model with its vision file, or type the details.", json!({ "model": model() })),
+        AiError::BadKey => ConflictWith("ai_bad_key", "The AI computer refused the key. Check the key in Settings › Local AI.", Value::Null),
+        AiError::Busy => ConflictWith("ai_busy", "The AI computer is busy. Try again in a moment.", Value::Null),
+        AiError::TooLong => ConflictWith("ai_too_long", "This is too long for the AI’s context. Raise the context on the AI computer (32K or more).", Value::Null),
+        AiError::Failed => ConflictWith("ai_failed", failed, Value::Null),
+    }
+}
+
+/// What the owner chose in the app (None = use the server's environment): address, model.
 static CHOSEN: RwLock<(Option<String>, Option<String>)> = RwLock::new((None, None));
-/// The model the assistant uses, if the owner chose one apart (Settings › Local AI, 13 Nov 2026): it needs a model
-/// that can use tools (qwen3, llama3.1…), while letters and notes may stay on another. None = the main model.
-static ASSISTANT: RwLock<Option<String>> = RwLock::new(None);
+/// The key chosen in the app (plain, in memory only). None = AI_API_KEY.
+static KEY: RwLock<Option<String>> = RwLock::new(None);
 
-const DEFAULT_URL: &str = "http://ollama:11434";
-const DEFAULT_MODEL: &str = "gemma3:12b";
+/// The port added when none is typed: Lotus's "Share with my network" default.
+pub const DEFAULT_PORT: u16 = 8081;
 
+fn env_get(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+/// AI_URL, else OLLAMA_URL, normalised; "" when neither is a usable local address.
+pub(crate) fn env_url_from(get: impl Fn(&str) -> Option<String>) -> String {
+    get("AI_URL").or_else(|| get("OLLAMA_URL")).and_then(|u| normalise(&u)).unwrap_or_default()
+}
+pub(crate) fn env_model_from(get: impl Fn(&str) -> Option<String>) -> String {
+    get("AI_MODEL").or_else(|| get("OLLAMA_MODEL")).filter(|m| model_ok(m.trim())).map(|m| m.trim().to_string()).unwrap_or_default()
+}
 pub fn env_url() -> String {
-    std::env::var("OLLAMA_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| DEFAULT_URL.into())
+    env_url_from(env_get)
 }
 pub fn env_model() -> String {
-    std::env::var("OLLAMA_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DEFAULT_MODEL.into())
+    env_model_from(env_get)
+}
+pub fn env_key() -> Option<String> {
+    env_get("AI_API_KEY").map(|k| k.trim().to_string())
 }
 
-/// The address in use: the app's choice, else OLLAMA_URL, else the `ollama` container.
+/// The address in use: the app's choice, else the environment's ("" = not set up).
 pub fn url() -> String {
     CHOSEN.read().unwrap().0.clone().unwrap_or_else(env_url)
 }
-/// The model in use: the app's choice, else OLLAMA_MODEL, else gemma3:12b.
+/// The model in use ("" = whatever the server has loaded).
 pub fn model() -> String {
     CHOSEN.read().unwrap().1.clone().unwrap_or_else(env_model)
+}
+/// The key in use, if any.
+pub fn key() -> Option<String> {
+    KEY.read().unwrap().clone().or_else(env_key)
+}
+pub fn key_set() -> bool {
+    KEY.read().unwrap().is_some()
 }
 /// Was the address / model chosen in the app (true) or does it come from the server's settings (false)?
 pub fn chosen_in_app() -> (bool, bool) {
@@ -57,35 +100,33 @@ pub fn chosen_in_app() -> (bool, bool) {
 pub fn set_chosen(url: Option<String>, model: Option<String>) {
     *CHOSEN.write().unwrap() = (url, model);
 }
-
-/// The assistant's model: its own if the owner chose one, else the main model.
-pub fn assistant_model() -> String {
-    ASSISTANT.read().unwrap().clone().unwrap_or_else(model)
-}
-/// Did the owner choose a model just for the assistant?
-pub fn assistant_model_chosen() -> Option<String> {
-    ASSISTANT.read().unwrap().clone()
-}
-pub fn set_assistant_model(m: Option<String>) {
-    *ASSISTANT.write().unwrap() = m;
+pub fn set_key(k: Option<String>) {
+    *KEY.write().unwrap() = k;
 }
 
-/// At start-up: read what the owner chose in the app.
+/// At start-up: read what the owner chose in the app. An address that is no longer accepted (the old
+/// `http://ollama:11434` container) counts as not set; a key that can't be opened is dropped with a warning.
 pub async fn load(pool: &PgPool) {
-    match sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>("SELECT ai_url, ai_model, ai_assistant_model FROM clinic WHERE id = 1").fetch_optional(pool).await {
-        Ok(Some((u, m, am))) => {
+    match sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>("SELECT ai_url, ai_model, ai_key FROM clinic WHERE id = 1").fetch_optional(pool).await {
+        Ok(Some((u, m, k))) => {
             set_chosen(u.filter(|u| parse(u).is_some()), m.filter(|m| model_ok(m)));
-            set_assistant_model(am.filter(|m| model_ok(m)));
+            set_key(k.and_then(|k| match crate::secret::open(&k) {
+                Ok(k) => Some(k),
+                Err(_) => {
+                    tracing::warn!("the saved AI key could not be opened (SECRET_KEY changed?); set it again in Settings › Local AI");
+                    None
+                }
+            }));
         }
         Ok(None) => {}
         Err(e) => tracing::warn!("could not read the AI settings: {e}"),
     }
 }
 
-/// What people type ("100.86.97.21", "100.86.97.21:11434", "http://pc-ia:11434/") → "http://host:port",
+/// What people type ("192.168.1.66", "192.168.1.66:8081", "http://192.168.1.66:8081/") → "http://host:port",
 /// only if the host is local or private. None otherwise.
 pub fn normalise(input: &str) -> Option<String> {
-    normalise_port(input, 11434)
+    normalise_port(input, DEFAULT_PORT)
 }
 
 /// The same, with another default port (the speech-to-text server's is 8178).
@@ -113,15 +154,15 @@ pub(crate) fn parse(url: &str) -> Option<(String, u16)> {
     (port != 0 && is_local(&host)).then_some((host, port))
 }
 
-/// A model name like "gemma3:12b" or "qwen2.5vl:7b" (letters, digits and . _ - : /).
+/// A model name like "gemma-4-e4b", "gemma3:12b" or "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M" (letters, digits and . _ - : /).
 pub fn model_ok(m: &str) -> bool {
     !m.is_empty() && m.len() <= 100 && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-:/".contains(c))
 }
 
-/// The container name, localhost, or a private / Tailscale (100.64.0.0/10) IPv4 address.
+/// localhost, or a private / Tailscale (100.64.0.0/10) IPv4 address.
 /// Never a public address or a name that DNS could send outside the clinic.
 fn is_local(host: &str) -> bool {
-    if matches!(host, "ollama" | "localhost") {
+    if host == "localhost" {
         return true;
     }
     let Ok(ip) = host.parse::<std::net::Ipv4Addr>() else { return false };
@@ -370,19 +411,19 @@ mod tests {
     use super::{is_local, model_ok, normalise};
     #[test]
     fn only_local_addresses() {
-        for ok in ["ollama", "localhost", "127.0.0.1", "192.168.1.64", "10.0.0.2", "172.18.0.5", "100.68.180.126"] {
+        for ok in ["localhost", "127.0.0.1", "192.168.1.64", "10.0.0.2", "172.18.0.5", "100.68.180.126"] {
             assert!(is_local(ok), "{ok}");
         }
-        for bad in ["api.openai.com", "8.8.8.8", "100.128.0.1", "example.com", "1.1.1.1", "pc-ia", "12345"] {
+        for bad in ["ollama", "api.openai.com", "8.8.8.8", "100.128.0.1", "example.com", "1.1.1.1", "pc-ia", "12345"] {
             assert!(!is_local(bad), "{bad}");
         }
     }
     #[test]
     fn typed_addresses() {
-        assert_eq!(normalise("100.86.97.21").as_deref(), Some("http://100.86.97.21:11434"));
+        assert_eq!(normalise("100.86.97.21").as_deref(), Some("http://100.86.97.21:8081"));
         assert_eq!(normalise(" 100.86.97.21:11434 ").as_deref(), Some("http://100.86.97.21:11434"));
         assert_eq!(normalise("http://100.86.97.21:11434/").as_deref(), Some("http://100.86.97.21:11434"));
-        assert_eq!(normalise("http://ollama").as_deref(), Some("http://ollama:11434"));
+        assert_eq!(normalise("http://ollama"), None); // the old container name is no longer special
         assert_eq!(normalise("192.168.1.20:8000").as_deref(), Some("http://192.168.1.20:8000"));
         assert_eq!(normalise("pc-ia"), None);
         assert_eq!(normalise("https://100.86.97.21"), None);
@@ -414,6 +455,22 @@ mod tests {
         // Arguments as a JSON string.
         let v = serde_json::json!({ "message": { "content": "", "tool_calls": [{ "function": { "name": "x", "arguments": "{\"a\":1}" } }] } });
         assert_eq!(super::chat_out(&v).calls[0].1["a"], 1);
+    }
+    #[test]
+    fn default_port_is_8081() {
+        assert_eq!(normalise("192.168.1.66").as_deref(), Some("http://192.168.1.66:8081"));
+        assert_eq!(normalise("http://ollama"), None);
+    }
+    #[test]
+    fn env_fallbacks() {
+        let get = |k: &str| match k { "OLLAMA_URL" => Some("http://127.0.0.1:11434".to_string()), _ => None };
+        assert_eq!(super::env_url_from(get), "http://127.0.0.1:11434");
+        let get = |k: &str| match k { "AI_URL" => Some("192.168.1.66".to_string()), "OLLAMA_URL" => Some("http://127.0.0.1:11434".to_string()), _ => None };
+        assert_eq!(super::env_url_from(get), "http://192.168.1.66:8081");
+        assert_eq!(super::env_url_from(|_| None), "");
+        assert_eq!(super::env_url_from(|k| (k == "OLLAMA_URL").then(|| "http://ollama:11434".to_string())), "");
+        assert_eq!(super::env_model_from(|k| (k == "OLLAMA_MODEL").then(|| "gemma3:12b".to_string())), "gemma3:12b");
+        assert_eq!(super::env_model_from(|_| None), "");
     }
     #[test]
     fn model_names() {

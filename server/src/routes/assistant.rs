@@ -45,11 +45,7 @@ fn date_label(iso: &str) -> String {
 }
 
 pub(crate) fn ai_error(e: AiError) -> AppError {
-    match e {
-        AiError::Offline => AppError::ConflictWith("ai_offline", "Can’t reach the local AI. Check the AI computer is on and Ollama is running, and its address in Settings › Local AI.", json!({ "url": ai::url() })),
-        AiError::NoModel => AppError::ConflictWith("ai_no_model", "The AI model isn’t installed on the server yet.", json!({ "model": ai::model() })),
-        _ => AppError::ConflictWith("ai_failed", "The assistant didn’t understand that. Try saying it another way.", Value::Null),
-    }
+    ai::app_error(e, "The assistant didn’t understand that. Try saying it another way.")
 }
 
 fn schema(owner: bool) -> Value {

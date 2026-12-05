@@ -13,7 +13,7 @@
 use super::documents::write;
 use super::schedule::tz;
 use super::util::require_clinical;
-use crate::ai::{self, AiError};
+use crate::ai;
 use crate::auth::{self, AppState, Auth};
 use crate::error::{ApiResult, AppError};
 use crate::export::{self, Line};
@@ -616,9 +616,7 @@ pub async fn ai_draft(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>,
     auth::log(&s.pool, Some(a.staff.id), "ai.letter_drafted", subject(pid), &a.device, if res.is_ok() { "ok" } else { "failed" }).await;
     match res {
         Ok(text) => Ok(Json(json!({ "text": text, "model": ai::model() }))),
-        Err(AiError::Offline) => Err(AppError::ConflictWith("ai_offline", "Can’t reach the local AI. Check the AI computer is on and Ollama is running, and its address in Settings › Local AI.", json!({ "url": ai::url() }))),
-        Err(AiError::NoModel) => Err(AppError::ConflictWith("ai_no_model", "The AI model isn’t installed on the server yet.", json!({ "model": ai::model() }))),
-        Err(AiError::Failed | AiError::NoVision) => Err(AppError::ConflictWith("ai_failed", "The AI couldn’t finish the draft. Try again, or write the letter yourself.", Value::Null)),
+        Err(e) => Err(ai::app_error(e, "The AI couldn’t finish the draft. Try again, or write the letter yourself.")),
     }
 }
 
@@ -631,19 +629,13 @@ pub async fn ai_status(a: Auth) -> ApiResult<Json<Value>> {
     }
     let mut v = ai::status().await;
     v["speech"] = crate::stt::status().await;
-    v["assistant"] = assistant_status(&v).await;
+    v["assistant"] = assistant_status(&v);
     Ok(Json(v))
 }
 
-/// The assistant's model (13 Nov 2026): its own if the owner chose one, else the main one. `{model, available, own}`.
-async fn assistant_status(main: &Value) -> Value {
-    match ai::assistant_model_chosen() {
-        Some(m) if m != ai::model() => {
-            let c = ai::check(&ai::url(), &m).await;
-            json!({ "model": m, "available": c["available"], "reason": c["reason"], "own": true })
-        }
-        _ => json!({ "model": ai::model(), "available": main["available"], "reason": main["reason"], "own": false }),
-    }
+/// The assistant uses the main model (one server, one model since 5 Dec 2026). `{model, available, own}`.
+fn assistant_status(main: &Value) -> Value {
+    json!({ "model": ai::model(), "available": main["available"], "reason": main["reason"], "own": false })
 }
 
 #[derive(Deserialize)]
@@ -672,7 +664,6 @@ pub async fn ai_settings(a: Auth) -> ApiResult<Json<Value>> {
         "url": ai::url(), "model": ai::model(), "url_in_app": url_in_app, "model_in_app": model_in_app,
         "server_url": ai::env_url(), "server_model": ai::env_model(),
         "speech_url": crate::stt::url(), "speech_url_in_app": crate::stt::chosen_in_app(), "server_speech_url": crate::stt::env_url(),
-        "assistant_model": ai::assistant_model_chosen(),
     })))
 }
 
@@ -682,8 +673,6 @@ pub struct AiSettingsReq {
     model: Option<String>,
     /// The speech-to-text server (absent = unchanged, "" = back to WHISPER_URL).
     speech_url: Option<String>,
-    /// The assistant's own model (absent = unchanged, "" = the main model).
-    assistant_model: Option<String>,
 }
 
 fn ai_input(r: &AiSettingsReq) -> ApiResult<(Option<String>, Option<String>)> {
@@ -703,13 +692,6 @@ fn ai_input(r: &AiSettingsReq) -> ApiResult<(Option<String>, Option<String>)> {
 pub async fn ai_test(a: Auth, Json(r): Json<AiSettingsReq>) -> ApiResult<Json<Value>> {
     a.require(&["owner"])?;
     let (url, model) = ai_input(&r)?;
-    // Testing the assistant's own model: on the address in use unless another one is being tried.
-    if let Some(m) = r.assistant_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        if !ai::model_ok(m) {
-            return Err(AppError::BadRequest("That model name isn’t valid. Use a name like gemma3:12b."));
-        }
-        return Ok(Json(ai::check(&url.unwrap_or_else(ai::url), m).await));
-    }
     Ok(Json(ai::check(&url.unwrap_or_else(ai::env_url), &model.unwrap_or_else(ai::env_model)).await))
 }
 
@@ -718,23 +700,12 @@ pub async fn put_ai_settings(State(s): State<AppState>, a: Auth, Json(r): Json<A
     a.require(&["owner"])?;
     let (url, model) = ai_input(&r)?;
     let speech = r.speech_url.as_deref().map(|u| speech_input(Some(u))).transpose()?;
-    let assistant = match r.assistant_model.as_deref().map(str::trim) {
-        None => None,
-        Some("") => Some(None),
-        Some(m) if ai::model_ok(m) => Some(Some(m.to_string())),
-        Some(_) => return Err(AppError::BadRequest("That model name isn’t valid. Use a name like gemma3:12b.")),
-    };
     // Only the speech-to-text address or the assistant's model sent: the AI's address and model stay as they are.
-    if (r.speech_url.is_none() && r.assistant_model.is_none()) || r.url.is_some() || r.model.is_some() {
+    if r.speech_url.is_none() || r.url.is_some() || r.model.is_some() {
         sqlx::query("UPDATE clinic SET ai_url = $1, ai_model = $2 WHERE id = 1").bind(&url).bind(&model).execute(&s.pool).await?;
         ai::set_chosen(url.clone(), model.clone());
     }
     let mut detail = format!("{} · {}", ai::url(), ai::model());
-    if let Some(m) = assistant {
-        sqlx::query("UPDATE clinic SET ai_assistant_model = $1 WHERE id = 1").bind(&m).execute(&s.pool).await?;
-        ai::set_assistant_model(m);
-        detail.push_str(&format!(" · assistant {}", ai::assistant_model()));
-    }
     if let Some(sp) = speech {
         sqlx::query("UPDATE clinic SET stt_url = $1 WHERE id = 1").bind(&sp).execute(&s.pool).await?;
         crate::stt::set_chosen(sp);
@@ -743,7 +714,7 @@ pub async fn put_ai_settings(State(s): State<AppState>, a: Auth, Json(r): Json<A
     auth::log(&s.pool, Some(a.staff.id), "ai.settings_changed", None, &a.device, &detail).await;
     let mut v = ai::status().await;
     v["speech"] = crate::stt::status().await;
-    v["assistant"] = assistant_status(&v).await;
+    v["assistant"] = assistant_status(&v);
     Ok(Json(v))
 }
 
