@@ -2,7 +2,7 @@
 # stages 1 and 2 — look-ups and Apply through the app's own endpoints as the person (role checks unchanged), every
 # change waits for Apply and can be undone while nothing changed it (a consent withdrawal can't). The assistant
 # never approves, signs, deletes, anonymises or exports. Needs a running server with an EMPTY database, started with
-# OLLAMA_URL=http://127.0.0.1:11991 (this test runs a stand-in for Ollama there that plays a model with tools).
+# AI_URL=http://127.0.0.1:11991 (this test runs a stand-in for the AI server (fake_llama.py, OpenAI protocol) there that plays a model with tools).
 # Run: ARCHIVE=/tmp/arch PSQL_URL=postgres://… LOG=server.log python3 server/tests/e2e_agent_docs.py
 import os, sys, json, base64, struct, zlib, threading, subprocess, requests, pyotp
 from datetime import date, datetime, timedelta
@@ -33,31 +33,17 @@ def png_rgba(w, h):
 SIG = 'data:image/png;base64,' + b64(png_rgba(120, 40))
 
 chats, script = [], []
-class Fake(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        self.reply(200, {'models': [{'name': 'qwen3:8b'}, {'name': 'gemma4:12b'}]})
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path == '/api/show': return self.reply(200, {'details': {}})
-        if self.path == '/api/chat':
-            chats.append(body)
-            step = script.pop(0) if script else {'text': 'Pronto.'}
-            if 'calls' in step:
-                msg = {'role': 'assistant', 'content': '', 'tool_calls': [{'function': {'name': n, 'arguments': a}} for n, a in step['calls']]}
-            else:
-                msg = {'role': 'assistant', 'content': step['text']}
-            lines = [{'message': msg, 'done': False}, {'message': {'role': 'assistant', 'content': ''}, 'done': True}]
-            data = ''.join(json.dumps(l) + '\n' for l in lines).encode()
-            self.send_response(200); self.send_header('Content-Type', 'application/x-ndjson'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-            return self.wfile.write(data)
-        self.reply(200, {'done': True, 'response': 'Resumo.'})
-    def reply(self, code, out):
-        data = json.dumps(out).encode()
-        self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-        self.wfile.write(data)
-fake = HTTPServer(('127.0.0.1', 11991), Fake)
-threading.Thread(target=fake.serve_forever, daemon=True).start()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_llama
+def _step(body):
+    if not body.get('tools'):
+        return {'content': 'Resumo.'}
+    chats.append(fake_llama.as_ollama(body))
+    step = script.pop(0) if script else {'text': 'Pronto.'}
+    if 'calls' in step:
+        return {'tool_calls': [{'name': n, 'arguments': a} for n, a in step['calls']]}
+    return {'content': step.get('raw', step.get('text', ''))}
+fake = fake_llama.start(11991, ['qwen3:8b', 'gemma4:12b'], _step)
 
 # ── people and a patient file with something in it ──
 r = call('POST', '/setup', json={'clinic_name': 'Clínica Teste', 'name': 'Filipe Sousa', 'email': 'filipe@clinica.pt', 'password': 'correct horse battery'})

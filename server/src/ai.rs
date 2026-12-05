@@ -493,7 +493,7 @@ pub async fn check(url: &str, model: &str, key: Option<&str>, deep: bool) -> Val
         Err(AiError::Offline) => return fail("offline", &[]),
         Err(_) => return fail("error", &[]),
     };
-    if !model.is_empty() && !models.is_empty() && !models.iter().any(|m| m == model) {
+    if !model.is_empty() && !models.iter().any(|m| m == model) {
         return fail("no_model", &models);
     }
     let mut out = json!({ "available": true, "url": url, "model": model, "models": models });

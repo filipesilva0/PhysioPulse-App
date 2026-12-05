@@ -656,13 +656,14 @@ pub async fn speech_test(a: Auth, Json(r): Json<SpeechReq>) -> ApiResult<Json<Va
     Ok(Json(crate::stt::check(&url).await))
 }
 
-/// Owner: where the local AI is and which model it uses, and where that comes from.
+/// Owner: where the local AI is, which model it uses, whether a key is set, and where each comes from.
+/// Never the key itself.
 pub async fn ai_settings(a: Auth) -> ApiResult<Json<Value>> {
     a.require(&["owner"])?;
     let (url_in_app, model_in_app) = ai::chosen_in_app();
     Ok(Json(json!({
-        "url": ai::url(), "model": ai::model(), "url_in_app": url_in_app, "model_in_app": model_in_app,
-        "server_url": ai::env_url(), "server_model": ai::env_model(),
+        "url": ai::url(), "model": ai::model(), "key_set": ai::key().is_some(), "url_in_app": url_in_app, "model_in_app": model_in_app,
+        "key_in_app": ai::key_set(), "server_url": ai::env_url(), "server_model": ai::env_model(), "server_key_set": ai::env_key().is_some(),
         "speech_url": crate::stt::url(), "speech_url_in_app": crate::stt::chosen_in_app(), "server_speech_url": crate::stt::env_url(),
     })))
 }
@@ -671,6 +672,8 @@ pub async fn ai_settings(a: Auth) -> ApiResult<Json<Value>> {
 pub struct AiSettingsReq {
     url: Option<String>,
     model: Option<String>,
+    /// The key the AI server asks for (absent = unchanged / the saved one, "" = none).
+    key: Option<String>,
     /// The speech-to-text server (absent = unchanged, "" = back to WHISPER_URL).
     speech_url: Option<String>,
 }
@@ -678,34 +681,56 @@ pub struct AiSettingsReq {
 fn ai_input(r: &AiSettingsReq) -> ApiResult<(Option<String>, Option<String>)> {
     let url = match r.url.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(u) => Some(ai::normalise(u).ok_or(AppError::BadRequest("Use the address of a computer in the clinic, like 100.86.97.21 or 192.168.1.20:11434. Internet addresses aren’t allowed."))?),
+        Some(u) => Some(ai::normalise(u).ok_or(AppError::BadRequest("Use the address of a computer in the clinic, like 192.168.1.66 or 192.168.1.66:8081. Internet addresses aren’t allowed."))?),
     };
     let model = match r.model.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(m) if ai::model_ok(m) => Some(m.to_string()),
-        Some(_) => return Err(AppError::BadRequest("That model name isn’t valid. Use a name like gemma3:12b.")),
+        Some(_) => return Err(AppError::BadRequest("That model name isn’t valid. Use the name the AI computer lists.")),
     };
     Ok((url, model))
 }
 
-/// Owner: try an address and model before saving them. Nothing is stored.
+/// A key as typed: printable ASCII without spaces, up to 200 characters. "" = none.
+fn key_input(k: &str) -> ApiResult<Option<String>> {
+    let k = k.trim();
+    if k.is_empty() {
+        return Ok(None);
+    }
+    if k.len() > 200 || !k.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(AppError::BadRequest("That key isn’t valid. Copy it again from the AI computer."));
+    }
+    Ok(Some(k.to_string()))
+}
+
+/// Owner: try an address, model and key before saving them, including whether the model reads pictures and uses
+/// tools. Nothing is stored. No key sent = the saved one.
 pub async fn ai_test(a: Auth, Json(r): Json<AiSettingsReq>) -> ApiResult<Json<Value>> {
     a.require(&["owner"])?;
     let (url, model) = ai_input(&r)?;
-    Ok(Json(ai::check(&url.unwrap_or_else(ai::env_url), &model.unwrap_or_else(ai::env_model), ai::key().as_deref(), true).await))
+    let key = match r.key.as_deref() { Some(k) => key_input(k)?, None => ai::key() };
+    Ok(Json(ai::check(&url.unwrap_or_else(ai::env_url), &model.unwrap_or_else(ai::env_model), key.as_deref(), true).await))
 }
 
-/// Owner: save the address and model (empty = go back to the server's settings). Logged (address only).
+/// Owner: save the address, model and key (empty = go back to the server's settings). The key is sealed with
+/// SECRET_KEY. Logged: address and model, and that the key changed — never the key.
 pub async fn put_ai_settings(State(s): State<AppState>, a: Auth, Json(r): Json<AiSettingsReq>) -> ApiResult<Json<Value>> {
     a.require(&["owner"])?;
     let (url, model) = ai_input(&r)?;
     let speech = r.speech_url.as_deref().map(|u| speech_input(Some(u))).transpose()?;
-    // Only the speech-to-text address or the assistant's model sent: the AI's address and model stay as they are.
-    if r.speech_url.is_none() || r.url.is_some() || r.model.is_some() {
+    let key = r.key.as_deref().map(key_input).transpose()?;
+    // Only the speech-to-text address or the key sent: the AI's address and model stay as they are.
+    if (r.speech_url.is_none() && r.key.is_none()) || r.url.is_some() || r.model.is_some() {
         sqlx::query("UPDATE clinic SET ai_url = $1, ai_model = $2 WHERE id = 1").bind(&url).bind(&model).execute(&s.pool).await?;
         ai::set_chosen(url.clone(), model.clone());
     }
     let mut detail = format!("{} · {}", ai::url(), ai::model());
+    if let Some(k) = key {
+        let sealed = k.as_deref().map(crate::secret::seal);
+        sqlx::query("UPDATE clinic SET ai_key = $1 WHERE id = 1").bind(&sealed).execute(&s.pool).await?;
+        ai::set_key(k);
+        detail.push_str(" · key changed");
+    }
     if let Some(sp) = speech {
         sqlx::query("UPDATE clinic SET stt_url = $1 WHERE id = 1").bind(&sp).execute(&s.pool).await?;
         crate::stt::set_chosen(sp);
