@@ -34,12 +34,7 @@ fn is_en(l: Option<&str>) -> bool {
 
 /// What the app shows when the AI couldn't do it. `failed` is the job-specific sentence.
 fn ai_error(e: AiError, failed: &'static str) -> AppError {
-    match e {
-        AiError::Offline => AppError::ConflictWith("ai_offline", "Can’t reach the local AI. Check the AI computer is on and Ollama is running, and its address in Settings › Local AI.", json!({ "url": ai::url() })),
-        AiError::NoModel => AppError::ConflictWith("ai_no_model", "The AI model isn’t installed on the server yet.", json!({ "model": ai::model() })),
-        AiError::NoVision => AppError::ConflictWith("ai_no_vision", "The chosen AI model can’t read pictures. Choose one that can (for example gemma3:12b or qwen2.5vl:7b) in Settings › Local AI, or type the details.", json!({ "model": ai::model() })),
-        AiError::Failed => AppError::ConflictWith("ai_failed", failed, Value::Null),
-    }
+    ai::app_error(e, failed)
 }
 
 /// Lower case, no accents, single spaces — for matching names people type.

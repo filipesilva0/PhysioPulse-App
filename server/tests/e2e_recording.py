@@ -1,8 +1,8 @@
 # End-to-end test of the PhysioPulse plan, phase 2: session recording, speech-to-text, the AI report, the
 # per-person AI switch, and deletion (signed, by hand, after 30 days, with the patient or the day).
 # Needs a running server with an EMPTY database, started with
-#   OLLAMA_URL=http://127.0.0.1:11995 WHISPER_URL=http://127.0.0.1:11996 AUDIO_DIR=/tmp/audio RECORDING_POLL_SECS=1
-# (this test runs stand-ins for Ollama and the whisper server there).
+#   AI_URL=http://127.0.0.1:11995 WHISPER_URL=http://127.0.0.1:11996 AUDIO_DIR=/tmp/audio RECORDING_POLL_SECS=1
+# (this test runs stand-ins for the AI server (fake_llama.py) and the whisper server there).
 # AUDIO = the server's AUDIO_DIR; PSQL_URL adds database checks; LOG = the server's log (must hold no speech).
 # Run: AUDIO=/tmp/audio PSQL_URL=postgres://… LOG=server.log python3 server/tests/e2e_recording.py
 import os, sys, json, math, time, struct, base64, threading, subprocess, requests, pyotp
@@ -46,26 +46,22 @@ class Whisper(BaseHTTPRequestHandler):
         self.reply(200, json.dumps(out).encode(), 'application/json')
     def reply(self, code, data, ctype):
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
-class Ollama(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self): self.reply(200, {'models': [{'name': 'gemma4:12b'}]})
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path == '/api/show': return self.reply(200, {'details': {}})
-        state['asked'].append(body)
-        sysp = body.get('system', '')
-        if 'preenches os campos' in sysp or 'fill in the note' in sysp:
-            out = json.dumps({'values': {'pain': 4, 'rotation': 72, 'function': 15, 'techniques': ['Mobilização articular', 'Ventosas']},
-                              'plan': 'Na próxima sessão progride-se o fortalecimento e reavalia-se a elevação do braço.'})
-        elif state['soap']:
-            out = 'S: Refere dor 4/10.\nO: rotação limitada.\nA: melhor.\nP: manter.'
-        else:
-            out = '**O utente** referiu menos dor no ombro esquerdo, agora 4/10, mas ainda dificuldade em elevar o braço.\n\n\n- Fez-se mobilização articular do ombro.'
-        self.reply(200, {'model': body.get('model'), 'done': True, 'response': out})
-    def reply(self, code, out):
-        data = json.dumps(out).encode()
-        self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
-for port, h in [(11996, Whisper), (11995, Ollama)]:
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_llama
+def _answer(body):
+    body = fake_llama.as_ollama(body)
+    state['asked'].append(body)
+    sysp = body.get('system', '')
+    if 'preenches os campos' in sysp or 'fill in the note' in sysp:
+        out = json.dumps({'values': {'pain': 4, 'rotation': 72, 'function': 15, 'techniques': ['Mobilização articular', 'Ventosas']},
+                          'plan': 'Na próxima sessão progride-se o fortalecimento e reavalia-se a elevação do braço.'})
+    elif state['soap']:
+        out = 'S: Refere dor 4/10.\nO: rotação limitada.\nA: melhor.\nP: manter.'
+    else:
+        out = '**O utente** referiu menos dor no ombro esquerdo, agora 4/10, mas ainda dificuldade em elevar o braço.\n\n\n- Fez-se mobilização articular do ombro.'
+    return {'content': out}
+ai_fake = fake_llama.start(11995, ['gemma4:12b'], _answer)
+for port, h in [(11996, Whisper)]:
     threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', port), h).serve_forever, daemon=True).start()
 
 def pcm(seconds, freq=220):
@@ -170,7 +166,7 @@ rep_ask, fld_ask = state['asked'][-2], state['asked'][-1]
 ok('quem disse o quê' in rep_ask['system'] and 'sem formato SOAP' in rep_ask['system'] and 'Exemplo inventado' in rep_ask['system'], 'the report prompt explains the unlabelled conversation and carries the plain-text rules')
 ok(TRANSCRIPT_WORDS in rep_ask['prompt'] and '[BLANK_AUDIO]' not in rep_ask['prompt'], 'the model reads the transcript (without whisper’s silence marks)')
 ok('Joana' not in json.dumps(state['asked']), 'the patient’s name is never sent to the AI')
-ok(rep_ask['options']['num_ctx'] >= 8192 and sorted(fld_ask.get('format', {}).get('properties', {}).get('values', {}).get('required', [])) == ['function', 'pain', 'rotation', 'techniques'], 'the fields call asks for one value per template block')
+ok(rep_ask['stream'] is True and sorted(fld_ask.get('format', {}).get('properties', {}).get('values', {}).get('required', [])) == ['function', 'pain', 'rotation', 'techniques'], 'the fields call asks for one value per template block')
 rec_model = call('GET', '/ai/status', owner).json()['model']
 r = call('GET', f'/recordings/{rid}', ther); d = r.json()
 ok(r.status_code == 200 and d['report'] == 'O utente referiu menos dor no ombro esquerdo, agora 4/10, mas ainda dificuldade em elevar o braço.\n\nFez-se mobilização articular do ombro.', 'the report is plain paragraphs (bold and bullets removed)')

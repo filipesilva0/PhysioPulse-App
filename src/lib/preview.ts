@@ -416,7 +416,7 @@ function previewLegal(method: string, seg: string[], b: Body, m: M): unknown {
 // ───────── reimbursement pack and discharge letters (same rules as server/src/routes/letters.rs) ─────────
 
 type LetterRow = { id: string; patient_id: string; lang: "pt" | "en"; addressee: string; body: string; ai_drafted: boolean; created_by: string; created_at: string; updated_at: string; approved_by: string | null; approved_at: string | null; document_id: string | null };
-const aiConf: { url: string | null; model: string | null; speech?: string | null; assistant?: string | null } = { url: null, model: null, speech: null, assistant: null };
+const aiConf: { url: string | null; model: string | null; key: string | null; speech?: string | null } = { url: null, model: null, key: null, speech: null };
 const letters: LetterRow[] = [];
 const proIds: Record<string, string> = { fs: "", ar: "" };
 const dmy = (iso: string) => { const d = iso.length <= 10 ? new Date(iso + "T12:00:00") : new Date(iso); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
@@ -527,41 +527,48 @@ function previewLetters(method: string, seg: string[], path: string, b: Body, m:
     const norm = (u: string): string | null => {
       const t = u.trim().replace(/\/+$/, "").replace(/^http:\/\//, "");
       if (!t) return null;
-      const hp = /:\d+$/.test(t) ? t : `${t}:11434`;
+      const hp = /:\d+$/.test(t) ? t : `${t}:8081`;
       const host = hp.replace(/:\d+$/, "");
       const o = host.split(".").map(Number);
-      const local = host === "ollama" || host === "localhost" || (o.length === 4 && o.every((n) => n >= 0 && n < 256) && (o[0] === 10 || o[0] === 127 || (o[0] === 192 && o[1] === 168) || (o[0] === 172 && o[1] >= 16 && o[1] < 32) || (o[0] === 100 && o[1] >= 64 && o[1] < 128)));
+      const local = host === "localhost" || (o.length === 4 && o.every((n) => n >= 0 && n < 256) && (o[0] === 10 || o[0] === 127 || (o[0] === 192 && o[1] === 168) || (o[0] === 172 && o[1] >= 16 && o[1] < 32) || (o[0] === 100 && o[1] >= 64 && o[1] < 128)));
       return local && !t.includes("/") ? `http://${hp}` : null;
     };
-    const fakeCheck = (url: string, model: string) => url.includes("100.86.97.21")
-      ? { available: ["gemma4:12b", "qwen3:8b", "qwen3:14b"].includes(model), reason: ["gemma4:12b", "qwen3:8b", "qwen3:14b"].includes(model) ? undefined : "no_model", url, model, models: ["gemma4:12b", "qwen3:8b", "qwen3:14b"] }
-      : { available: false, reason: "offline", url, model, models: [] };
+    // Preview stand-ins: 192.168.1.66 = Lotus sharing gemma-4-e4b (key "preview-key", pictures and tools);
+    // 192.168.1.67 = a text-only model without a key; anything else = offline.
+    const fakeCheck = (url: string, model: string, key: string | null, deep = false) => {
+      const host = url.replace(/^http:\/\//, "").replace(/:\d+$/, "");
+      const models = host === "192.168.1.66" ? ["gemma-4-e4b"] : host === "192.168.1.67" ? ["text-only"] : [];
+      if (!models.length) return { available: false, reason: "offline", url, model, models: [] };
+      if (host === "192.168.1.66" && key !== "preview-key") return { available: false, reason: "bad_key", url, model, models: [] };
+      if (model && !models.includes(model)) return { available: false, reason: "no_model", url, model, models };
+      return { available: true, url, model, models, ...(deep ? { vision: host === "192.168.1.66", tools: host === "192.168.1.66" } : {}) };
+    };
     const input = () => {
       const u = s(b.url).trim(), mdl = s(b.model).trim();
       const url = u ? norm(u) : null;
-      if (u && !url) fail(400, m("Use o endereço de um computador da clínica, como 100.86.97.21 ou 192.168.1.20:11434. Endereços da internet não são permitidos.", "Use the address of a computer in the clinic, like 100.86.97.21 or 192.168.1.20:11434. Internet addresses aren’t allowed."));
-      if (mdl && !/^[A-Za-z0-9._\-:/]{1,100}$/.test(mdl)) fail(400, m("Esse nome de modelo não é válido. Use um nome como gemma3:12b.", "That model name isn’t valid. Use a name like gemma3:12b."));
-      return { url, model: mdl || null };
+      if (u && !url) fail(400, m("Use o endereço de um computador da clínica, como 192.168.1.66 ou 192.168.1.66:8081. Endereços da internet não são permitidos.", "Use the address of a computer in the clinic, like 192.168.1.66 or 192.168.1.66:8081. Internet addresses aren’t allowed."));
+      if (mdl && !/^[A-Za-z0-9._\-:/]{1,100}$/.test(mdl)) fail(400, m("Esse nome de modelo não é válido. Use o nome que o computador da IA mostra.", "That model name isn’t valid. Use the name the AI computer lists."));
+      const k = "key" in b ? s(b.key).trim() : undefined;
+      if (k && (k.length > 200 || /\s/.test(k))) fail(400, m("Essa chave não é válida. Copie-a de novo do computador da IA.", "That key isn’t valid. Copy it again from the AI computer."));
+      return { url, model: mdl || null, key: k };
     };
-    const SERVER = { url: "http://100.86.97.21:11434", model: "gemma4:12b" };
+    const SERVER = { url: "", model: "" };
     const cur = () => ({ url: aiConf.url ?? SERVER.url, model: aiConf.model ?? SERVER.model });
     const speech = () => ({ available: false, url: aiConf.speech ?? "http://192.168.1.66:8178", reason: "offline" });
-    const asst = () => { const c = cur(); const mdl = aiConf.assistant ?? c.model; const k = fakeCheck(c.url, mdl); return { model: mdl, available: k.available, reason: k.reason, own: aiConf.assistant != null }; };
-    if (method === "GET" && seg[1] === "status") { const c = cur(); return { ...fakeCheck(c.url, c.model), speech: speech(), assistant: asst() }; }
-    if (method === "PUT" && seg[1] === "settings" && "assistant_model" in b && !("url" in b)) { const mdl = s(b.assistant_model).trim();
-      if (mdl && !/^[A-Za-z0-9._\-:/]{1,100}$/.test(mdl)) fail(400, m("Esse nome de modelo não é válido. Use um nome como gemma3:12b.", "That model name isn’t valid. Use a name like gemma3:12b."));
-      aiConf.assistant = mdl || null; audit("ai.settings_changed", null, `assistant ${mdl || "main"}`); const c = cur(); return { ...fakeCheck(c.url, c.model), speech: speech(), assistant: asst() }; }
-    if (method === "POST" && seg[1] === "test" && s(b.assistant_model).trim()) { const c = cur(); return new Promise((res) => setTimeout(() => res(fakeCheck(c.url, s(b.assistant_model).trim())), 600)); }
-    if (method === "GET" && seg[1] === "settings") { const c = cur(); return { ...c, url_in_app: aiConf.url !== null, model_in_app: aiConf.model !== null, server_url: SERVER.url, server_model: SERVER.model,
-      speech_url: aiConf.speech ?? "http://192.168.1.66:8178", speech_url_in_app: aiConf.speech != null, server_speech_url: "http://192.168.1.66:8178", assistant_model: aiConf.assistant ?? null }; }
+    const asst = () => { const c = cur(); const k = fakeCheck(c.url, c.model, aiConf.key); return { model: c.model, available: k.available, reason: k.reason, own: false }; };
+    if (method === "GET" && seg[1] === "status") { const c = cur(); return { ...fakeCheck(c.url, c.model, aiConf.key), speech: speech(), assistant: asst() }; }
+    if (method === "GET" && seg[1] === "settings") { const c = cur(); return { ...c, key_set: aiConf.key != null, key_in_app: aiConf.key != null, url_in_app: aiConf.url !== null, model_in_app: aiConf.model !== null,
+      server_url: SERVER.url, server_model: SERVER.model, server_key_set: false,
+      speech_url: aiConf.speech ?? "http://192.168.1.66:8178", speech_url_in_app: aiConf.speech != null, server_speech_url: "http://192.168.1.66:8178" }; }
     if (method === "POST" && seg[1] === "speech") { const u = s(b.url); const url = u ? norm(u.includes(":") ? u : `${u}:8178`) : "http://192.168.1.66:8178";
       if (u && !url) fail(400, m("Use o endereço de um computador da clínica, como 192.168.1.66 ou 100.86.97.21:8178. Endereços da internet não são permitidos.", "Use the address of a computer in the clinic, like 192.168.1.66 or 100.86.97.21:8178. Internet addresses aren’t allowed."));
       return new Promise((res) => setTimeout(() => res({ available: false, url, reason: "offline" }), 600)); }
     if (method === "PUT" && seg[1] === "settings" && "speech_url" in b && !("url" in b)) { const u = s(b.speech_url); const url = u ? norm(u.includes(":") ? u : `${u}:8178`) : null;
       if (u && !url) fail(400, m("Use o endereço de um computador da clínica, como 192.168.1.66 ou 100.86.97.21:8178. Endereços da internet não são permitidos.", "Use the address of a computer in the clinic, like 192.168.1.66 or 100.86.97.21:8178. Internet addresses aren’t allowed."));
-      aiConf.speech = url; audit("ai.settings_changed", null, `speech ${url ?? "server"}`); const c = cur(); return { ...fakeCheck(c.url, c.model), speech: speech() }; }
-    if (method === "POST" && seg[1] === "test") { const i = input(); return new Promise((res) => setTimeout(() => res(fakeCheck(i.url ?? SERVER.url, i.model ?? SERVER.model)), 600)); }
-    if (method === "PUT" && seg[1] === "settings") { const i = input(); aiConf.url = i.url; aiConf.model = i.model; audit("ai.settings_changed", null, `${cur().url} · ${cur().model}`); const c = cur(); return fakeCheck(c.url, c.model); }
+      aiConf.speech = url; audit("ai.settings_changed", null, `speech ${url ?? "server"}`); const c = cur(); return { ...fakeCheck(c.url, c.model, aiConf.key), speech: speech() }; }
+    if (method === "POST" && seg[1] === "test") { const i = input(); return new Promise((res) => setTimeout(() => res(fakeCheck(i.url ?? SERVER.url, i.model ?? SERVER.model, i.key === undefined ? aiConf.key : (i.key || null), true)), 600)); }
+    if (method === "PUT" && seg[1] === "settings") { const i = input(); aiConf.url = i.url; aiConf.model = i.model; if (i.key !== undefined) aiConf.key = i.key || null;
+      audit("ai.settings_changed", null, `${cur().url} · ${cur().model}${i.key !== undefined ? " · key changed" : ""}`); const c = cur(); return { ...fakeCheck(c.url, c.model, aiConf.key), speech: speech(), assistant: asst() }; }
   }
   if (seg[0] === "patients" && seg[2] === "letters") {
     needClin();

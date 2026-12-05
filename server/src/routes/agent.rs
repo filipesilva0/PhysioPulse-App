@@ -910,7 +910,7 @@ pub async fn ask(s: &AppState, a: &Auth, headers: &HeaderMap, r: AskReq) -> ApiR
     }
     messages.push(json!({ "role": "user", "content": msg }));
     let tools = tools(a);
-    let model = ai::assistant_model();
+    let model = ai::model();
     let (mut steps, mut memo, mut used): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
     let mut list: Option<Vec<Value>> = None;
     let mut fixes = 0;

@@ -1,6 +1,6 @@
 # End-to-end test of phase 4: the local AI's jobs (note rewrite, receipt reading, monthly report, admin assistant)
 # and opening hours / closures. Needs a running server with an EMPTY database, started with
-# OLLAMA_URL=http://127.0.0.1:11997 (this test runs a stand-in for Ollama there).
+# AI_URL=http://127.0.0.1:11997 (this test runs a stand-in for the AI server (fake_llama.py, OpenAI protocol) there).
 # ARCHIVE = the server's ARCHIVE_DIR; PSQL_URL adds database checks; LOG = the server's log (no names, no prompts).
 # Run: ARCHIVE=/tmp/arch PSQL_URL=postgres://… LOG=server.log python3 server/tests/e2e_phase4.py
 import os, sys, json, glob, base64, shutil, threading, subprocess, zlib, struct, requests, pyotp
@@ -26,48 +26,41 @@ def call(method, path, tok=None, json=None):
 def sql(q):
     return subprocess.run(['psql', PSQL, '-tAc', q], capture_output=True, text=True).stdout.strip()
 
-# ── a stand-in for Ollama: answers depend on the job (told apart by the system prompt) ──
+# ── a stand-in for the AI server (fake_llama.py, OpenAI protocol): answers depend on the job (told apart by the system prompt) ──
 asked = []
 mode = {'fail': None, 'soap': 0, 'intent': {'skill': 'answer', 'reply': 'Posso ajudar com preços.'}}
 RECEIPT = {'supplier': 'Fisiomed, Lda.', 'supplier_nif': 'PT509876543', 'date': '', 'total': 86.4, 'vat_shown': True, 'vat': 16.15,
            'document_number': 'FT A/1234', 'category': 'supplies', 'description': 'Ligaduras e gel', 'payment': 'card'}
-class Fake(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        self.reply(200, {'models': [{'name': 'gemma4:12b'}]})
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        asked.append((self.path, body))
-        if self.path == '/api/show': return self.reply(200, {'details': {}})
-        # This stand-in plays a model without tools (like gemma): the assistant falls back to its one-step mode (13 Nov 2026).
-        if self.path == '/api/chat': return self.reply(400, {'error': 'registry.ollama.ai/library/gemma4:12b does not support tools'})
-        sysp = body.get('system', '')
-        if mode['fail'] == 'vision' and body.get('images'):
-            return self.reply(500, {'error': 'llama runner: this model does not support images'})
-        if mode['fail'] == 'garbage':
-            return self.reply(200, {'done': True, 'response': 'não sei'})
-        if 'nota de evolução' in sysp or 'progress note' in sysp:
-            # mode['soap'] = how many structured answers to give before a plain one (-1 = always structured)
-            if mode['soap']:
-                mode['soap'] -= 1 if mode['soap'] > 0 else 0
-                out = '**S (subjetivo)** Refere dor 6/10.\nO (objetivo) [a completar]\nA (avaliação) Melhor.\nP (plano) Manter exercício.'
-            else:
-                out = '**A utente** referiu dor de 6/10, melhor do que na semana passada.\n\n\n- Fez-se mobilização cervical. Mantém-se o plano.'
-        elif 'receipts' in sysp:
-            out = json.dumps(dict(RECEIPT, date=date.today().isoformat()))
-        elif 'admin assistant' in sysp:
-            out = json.dumps(mode['intent'])
-        elif 'relatório mensal' in sysp or 'monthly report' in sysp:
-            out = 'Em **novembro** a receita foi a indicada.\n\nAs despesas foram as indicadas.'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_llama
+def _answer(body):
+    body = fake_llama.as_ollama(body)
+    asked.append(('/v1/chat/completions', body))
+    # This stand-in plays a server that can't use tools: the assistant falls back to its one-step mode (13 Nov 2026).
+    if body.get('tools'):
+        return {'status': 500, 'error': {'code': 500, 'message': 'tools param requires --jinja flag', 'type': 'server_error'}}
+    sysp = body.get('system', '')
+    if mode['fail'] == 'vision' and body.get('images'):
+        return {'status': 500, 'error': {'code': 500, 'message': 'image input is not supported - hint: if this is unexpected, you may need to provide the mmproj', 'type': 'server_error'}}
+    if mode['fail'] == 'garbage':
+        return {'content': 'não sei'}
+    if 'nota de evolução' in sysp or 'progress note' in sysp:
+        # mode['soap'] = how many structured answers to give before a plain one (-1 = always structured)
+        if mode['soap']:
+            mode['soap'] -= 1 if mode['soap'] > 0 else 0
+            out = '**S (subjetivo)** Refere dor 6/10.\nO (objetivo) [a completar]\nA (avaliação) Melhor.\nP (plano) Manter exercício.'
         else:
-            out = 'Resumo curto do mês.'
-        self.reply(200, {'model': body.get('model'), 'done': True, 'response': out})
-    def reply(self, code, out):
-        data = json.dumps(out).encode()
-        self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-        self.wfile.write(data)
-fake = HTTPServer(('127.0.0.1', 11997), Fake)
-threading.Thread(target=fake.serve_forever, daemon=True).start()
+            out = '**A utente** referiu dor de 6/10, melhor do que na semana passada.\n\n\n- Fez-se mobilização cervical. Mantém-se o plano.'
+    elif 'receipts' in sysp:
+        out = json.dumps(dict(RECEIPT, date=date.today().isoformat()))
+    elif 'admin assistant' in sysp:
+        out = json.dumps(mode['intent'])
+    elif 'relatório mensal' in sysp or 'monthly report' in sysp:
+        out = 'Em **novembro** a receita foi a indicada.\n\nAs despesas foram as indicadas.'
+    else:
+        out = 'Resumo curto do mês.'
+    return {'content': out}
+fake = fake_llama.start(11997, ['gemma4:12b'], _answer)
 
 # ── people ──
 r = call('POST', '/setup', json={'clinic_name': 'Clínica Teste', 'name': 'Filipe Sousa', 'email': 'filipe@clinica.pt', 'password': 'correct horse battery'})

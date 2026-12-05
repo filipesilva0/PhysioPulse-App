@@ -1,6 +1,6 @@
 # End-to-end test of the reimbursement pack (one PDF) and discharge letters (local-AI draft, owner approves).
-# Needs a running server with an EMPTY database, started with OLLAMA_URL=http://127.0.0.1:11999 (this test
-# runs a stand-in for Ollama on that port). ARCHIVE = the server's ARCHIVE_DIR; PSQL_URL adds database
+# Needs a running server with an EMPTY database, started with AI_URL=http://127.0.0.1:11999 (this test
+# runs a stand-in for the AI server (fake_llama.py, OpenAI protocol) on that port). ARCHIVE = the server's ARCHIVE_DIR; PSQL_URL adds database
 # checks; LOG = the server's log file (checks no names are logged). Uses `qpdf` and `pdftotext` if present.
 # Run: ARCHIVE=/tmp/arch PSQL_URL=postgres://… LOG=server.log python3 server/tests/e2e_letters.py
 import os, sys, io, json, glob, base64, shutil, threading, subprocess, tempfile, requests, pyotp
@@ -34,26 +34,17 @@ def pages_of(pdf_bytes):
         f.write(pdf_bytes); f.flush()
         return int(subprocess.run(['qpdf', '--show-npages', f.name], capture_output=True, text=True).stdout.strip() or 0)
 
-# ── a stand-in for Ollama: records what it's asked, answers like Ollama does ──
+# ── a stand-in for the AI server (fake_llama.py, OpenAI protocol): records what it's asked ──
 asked = []
 mode = {'answer': 'ok'}
-class Fake(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        asked.append((self.path, body))
-        if self.path == '/api/show':
-            out, code = ({'details': {}}, 200) if mode['answer'] != 'no_model' else ({'error': 'model not found'}, 404)
-        elif mode['answer'] == 'no_model':
-            out, code = {'error': "model 'gemma3:12b' not found"}, 404
-        else:
-            out, code = {'model': body['model'], 'done': True, 'response':
-                '<think>planning</think>A utente foi acompanhada em fisioterapia por **cervicalgia**.\n\nApresentou melhoria da dor e da função.\n\nÀ data da alta: [a completar].'}, 200
-        data = json.dumps(out).encode()
-        self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-        self.wfile.write(data)
-fake = HTTPServer(('127.0.0.1', 11999), Fake)
-threading.Thread(target=fake.serve_forever, daemon=True).start()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_llama
+def _answer(body):
+    asked.append(('/v1/chat/completions', fake_llama.as_ollama(body)))
+    if mode['answer'] == 'no_model':
+        return {'status': 404, 'error': {'code': 404, 'message': "model 'gemma3:12b' not found", 'type': 'not_found_error'}}
+    return {'content': '<think>planning</think>A utente foi acompanhada em fisioterapia por **cervicalgia**.\n\nApresentou melhoria da dor e da função.\n\nÀ data da alta: [a completar].'}
+fake = fake_llama.start(11999, lambda: [] if mode['answer'] == 'no_model' else ['gemma3:12b'], _answer)
 
 # ── people ──
 r = call('POST', '/setup', json={'clinic_name': 'Clínica Teste', 'name': 'Filipe Sousa', 'email': 'filipe@clinica.pt', 'password': 'correct horse battery'})
@@ -224,7 +215,7 @@ r = call('POST', f'/patients/{pid}/letters/ai-draft', owner, {'lang': 'pt'})
 ok(r.status_code == 200, 'owner asks the AI for a draft')
 ai_text = r.json()['text']
 ok(ai_text.startswith('A utente foi acompanhada') and '<think>' not in ai_text and '**' not in ai_text, 'answer cleaned: no thinking, no markdown')
-gen = [b for p_, b in asked if p_ == '/api/generate']
+gen = [b for p_, b in asked if p_ == '/v1/chat/completions']
 ok(len(gen) == 1 and gen[0]['stream'] is True and gen[0].get('think') is False and 'Joana Ribeiro' in gen[0]['prompt'] and 'NDI: de 32/50 para 12/50' in gen[0]['prompt'], 'the AI got the facts from the file')
 ok('[a completar]' in gen[0]['system'] and 'não inventes' in gen[0]['system'], 'the AI is told to use only the facts and mark gaps')
 ok('Boa evolução' in gen[0]['prompt'] and '234567899' not in gen[0]['prompt'], 'recent notes go in; NIF does not')
