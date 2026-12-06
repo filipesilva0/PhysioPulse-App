@@ -1,3 +1,6 @@
+## 2026-12-06 — Bigger Windows taskbar icon (app 0.23.1)
+Owner: "fix the task bar icon being so small. make it the size of claudes own". The Windows `.ico` had the Mac icon's margin and shadow (the 256 px frame used ~86 % of the square) and a small mark. New `brand/physiopulse-icon-windows.svg`: full-bleed rounded tile, mark ×1.3, line 30 (was 27.8); `src-tauri/icons/icon.ico` rendered from it in 15 sizes (16–256, incl. 125/150 % scaling sizes). Mac `icon.icns` unchanged (macOS wants the margin). Proof: frames compared side by side at 24/32/48 px on a dark taskbar colour. Not checked on a real Windows taskbar (Windows caches icons: unpin/pin if the old one stays).
+
 ## 2026-12-06 — Whisper in the clinic server (app 0.23.0, server 0.27.0)
 Owner: Whisper should be part of PhysioPulse, "the best model", and run "on the server" (DECISIONS 6 Dec). Sessions recorded on the iPhone, Mac or Windows are all transcribed by the clinic server.
 - Server (`stt.rs`): whisper.cpp via `whisper-rs` 0.16 (whisper.cpp 1.8.3), large-v3 q5_0 at `WHISPER_MODEL` (`/data/models/…`, read-only mount), loaded per recording on a blocking thread, progress and last speed in `/ai/status` › `speech`; missing model = recordings wait (`reason: no_model`). `WHISPER_URL` env still uses an external whisper-server. Removed: `/ai/speech/test`, `speech_url` in `/ai/settings`.
