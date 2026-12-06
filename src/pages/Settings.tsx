@@ -911,9 +911,12 @@ function ServerSet() {
 interface AiCheck { available: boolean; reason?: "offline" | "bad_key" | "busy" | "no_model" | "not_local" | "error"; url: string; model: string; models: string[];
   vision?: boolean | null; tools?: boolean }
 interface AiConf { url: string; model: string; key_set: boolean; key_in_app: boolean; url_in_app: boolean; model_in_app: boolean; server_url: string; server_model: string;
-  server_key_set: boolean; speech_url?: string; speech_url_in_app?: boolean; server_speech_url?: string }
+  server_key_set: boolean }
 
-interface SpeechCheck { available: boolean; url: string; reason?: "not_set" | "not_local" | "offline" }
+/** Speech-to-text for recorded sessions (server 0.27.0): whisper.cpp in the clinic server ("server"), or an external
+ *  whisper-server the server's WHISPER_URL points at ("remote"). */
+interface SpeechCheck { available: boolean; url: string; engine?: "server" | "remote"; model?: string; busy?: boolean; progress?: number;
+  last?: { audio_s: number; took_s: number }; reason?: "not_set" | "not_local" | "offline" | "no_model" }
 
 const bare = (u?: string | null) => (u ?? "").replace(/^http:\/\//, "");
 
@@ -985,28 +988,15 @@ function AiServerSheet({ conf, first, onSaved }: { conf: AiConf; first: AiCheck 
   );
 }
 
-/** Settings › Local AI › Transcrição…: the whisper-server address for recorded sessions. */
-function SpeechSheet({ conf, onSaved }: { conf: AiConf; onSaved: () => void }) {
-  const { L, toast } = useApp();
-  const [url, setUrl] = useState(conf.speech_url_in_app ? bare(conf.speech_url) : "");
-  const [check, setCheck] = useState<SpeechCheck | null>(null);
-  const [testing, setTesting] = useState(false);
-  const test = async () => { setTesting(true); try { setCheck(await api<SpeechCheck>("POST", "/ai/speech/test", { url: url.trim() })); } finally { setTesting(false); } };
-  return (
-    <Sheet title={L("Transcrição", "Transcription")} sub={L("O whisper-server que transcreve as sessões gravadas.", "The whisper-server that transcribes recorded sessions.")}
-      action={L("Guardar", "Save")}
-      lead={<button className="btn" disabled={testing} aria-busy={testing} onClick={test}>{testing ? L("A testar…", "Testing…") : L("Testar ligação", "Test Connection")}</button>}
-      onAction={async () => { await api("PUT", "/ai/settings", { speech_url: url.trim() }); toast(L("Endereço da transcrição guardado", "Transcription address saved")); onSaved(); }}>
-      <Field label={L("Endereço", "Address")}>
-        <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={bare(conf.server_speech_url) || "192.168.1.66"} spellCheck={false} autoComplete="off" inputMode="url" autoFocus />
-      </Field>
-      <p className="small muted" style={{ margin: "0 0 10px" }}>{L("Sem porta, usa a 8178. Deixe vazio para usar o do servidor.", "Without a port, 8178 is used. Leave empty to use the server’s.")}</p>
-      {check && <p className="small" role="status"><Dot ok={check.available}>{speechLine(check, L)}</Dot></p>}
-    </Sheet>
-  );
-}
+const mins = (s: number) => Math.max(1, Math.round(s / 60));
 
 function speechLine(c: SpeechCheck, L: (pt: string, en: string) => string) {
+  if (c.engine === "server") {
+    if (!c.available) return L("Falta o modelo de voz: corra o instalador do servidor. As gravações esperam na fila.", "The speech model is missing: run the server installer. Recordings wait in line.");
+    if (c.busy) return L(`A transcrever uma sessão… ${c.progress ?? 0}%`, `Transcribing a session… ${c.progress ?? 0}%`);
+    const last = c.last && c.last.audio_s > 0 ? L(` · última: ${mins(c.last.audio_s)} min em ${mins(c.last.took_s)} min`, ` · last: ${mins(c.last.audio_s)} min in ${mins(c.last.took_s)} min`) : "";
+    return L(`Pronto: Whisper large-v3${last}`, `Ready: Whisper large-v3${last}`);
+  }
   const at = bare(c.url);
   return c.available ? L(`Ligado: whisper em ${at}`, `Connected: whisper at ${at}`)
     : c.reason === "not_set" ? L("Ainda não configurado; as gravações esperam na fila", "Not set up yet; recordings wait in line")
@@ -1015,7 +1005,7 @@ function speechLine(c: SpeechCheck, L: (pt: string, en: string) => string) {
 }
 
 /** Settings › Local AI: where the clinic's AI runs (5 Dec 2026: an OpenAI-compatible server such as Lotus's shared
- *  llama.cpp) and where recordings are transcribed. Grouped rows like the rest of Settings; changes in sheets.
+ *  llama.cpp) and how recordings are transcribed (6 Dec 2026: by the clinic server itself, Whisper large-v3). Grouped rows like the rest of Settings; changes in sheets.
  *  Owner only (the server checks). */
 function AI() {
   const { L, openSheet } = useApp();
@@ -1040,10 +1030,8 @@ function AI() {
             <Row icon={<KeyRound />} title={L("Chave", "Key")} desc={d.key_in_app ? L("Definida nesta app", "Set in the app") : d.server_key_set ? L("Definida no servidor", "Set on the server") : L("Nenhuma", "None")} />
           </div>
           <div className="group">
-            <Row icon={<Server />} title={L("Transcrição das sessões", "Session transcription")} live
-              desc={st?.speech ? <Dot ok={st.speech.available}>{speechLine(st.speech, L)}</Dot> : undefined}>
-              <button className="btn sm" onClick={() => openSheet(<SpeechSheet conf={d} onSaved={saved} />)}>{L("Alterar…", "Change…")}</button>
-            </Row>
+            <Row icon={<Server />} title={st?.speech?.engine === "remote" ? L("Transcrição: noutro computador", "Transcription: on another computer") : L("Transcrição: neste servidor", "Transcription: on this server")} live
+              desc={st?.speech ? <Dot ok={st.speech.available}>{speechLine(st.speech, L)}</Dot> : L("A verificar…", "Checking…")} />
           </div>
         </>
       )}

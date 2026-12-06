@@ -14,7 +14,8 @@ services:
       AI_URL: ${AI_URL:-${OLLAMA_URL:-}}         # the clinic AI: a llama.cpp / OpenAI-compatible server on a clinic computer (e.g. Lotus on the AI PC, http://192.168.1.66:8081); the owner can set it in the app; public addresses are refused
       AI_MODEL: ${AI_MODEL:-${OLLAMA_MODEL:-}}   # optional: empty = whatever model that server has loaded
       AI_API_KEY: ${AI_API_KEY:-}                # optional: the key that server asks for (the owner can set it in the app instead)
-      WHISPER_URL: ${WHISPER_URL:-}   # speech-to-text (whisper-server on the AI PC, e.g. http://192.168.1.66:8178); the owner can set it in the app
+      WHISPER_MODEL: /data/models/ggml-large-v3-q5_0.bin   # speech-to-text runs in this server (whisper.cpp); the installer downloads the model
+      WHISPER_URL: ${WHISPER_URL:-}   # optional: send recordings to an external whisper-server on a clinic computer instead (empty = this server)
       AUDIO_DIR: /data/audio
       IDLE_MINUTES: ${IDLE_MINUTES:-15}
       PUBLIC_ADDRESS: ${PUBLIC_URL:-}   # the clinic's HTTPS address, shown in Settings › Server and backups
@@ -27,6 +28,7 @@ services:
       - ${DATA_DIR}/archive:/data/PhysioPulse
       - ${DATA_DIR}/backup-control:/backup-control      # backup status in, "Back Up Now" requests out (never the backups)
       - ${DATA_DIR}/audio:/data/audio                   # session recordings — NOT mounted in the backup container, on purpose
+      - ${DATA_DIR}/models:/data/models:ro              # the Whisper model (downloaded by the installer)
     ports:
       - "${BIND_IP:-0.0.0.0}:${SERVER_PORT:-8080}:8080"   # SERVER_PORT in .env if 8080 is taken; never forward it on the router
     depends_on:

@@ -51,6 +51,27 @@ health() {   # waits up to 5 minutes for /health on this server's own port
   echo; return 1
 }
 
+# Speech-to-text model for session recordings (server 0.27.0): Whisper large-v3, q5_0, 1.1 GB. The server never
+# downloads anything itself; this does, once, and checks it. A failed download is a warning: the server runs, and
+# recordings wait in the queue until the model is there (run this installer again).
+MODEL_NAME=ggml-large-v3-q5_0.bin
+MODEL_SHA1=e6e2ed78495d403bef4b7cff42ef4aaadcfea8de
+get_model() {   # $1 = the data folder
+  local dir="$1/models" f="$1/models/$MODEL_NAME"
+  mkdir -p "$dir"
+  if [ -f "$f" ] && [ "$(sha1sum "$f" | cut -d' ' -f1)" = "$MODEL_SHA1" ]; then echo "Speech model: OK ($MODEL_NAME)."; return 0; fi
+  echo "Downloading the speech model ($MODEL_NAME, 1.1 GB; once)…"
+  rm -f "$f.part"
+  if curl -fL --retry 3 --progress-bar -o "$f.part" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$MODEL_NAME" \
+     && [ "$(sha1sum "$f.part" | cut -d' ' -f1)" = "$MODEL_SHA1" ]; then
+    mv -f "$f.part" "$f"; chmod 644 "$f"; echo "Speech model: downloaded and checked."
+  else
+    rm -f "$f.part"
+    echo "WARNING: the speech model could not be downloaded (or did not match). Session recordings will wait"
+    echo "in the queue until it is there: run this installer again when the internet works."
+  fi
+}
+
 # ───────── move from Clínica (first run only) ─────────
 if [ ! -f "$APP/.env" ] && [ -f "$OLD/.env" ]; then
   echo "Found Clínica in $OLD: moving it to PhysioPulse in $APP."
@@ -123,6 +144,7 @@ SQL
   fi
   echo "   Same rows in all $(echo "$AFTER" | wc -l) tables."
 
+  get_model "$N_DATA" || true
   echo "6/6 Building and starting PhysioPulse (first build compiles Rust: 5–15 minutes)…"
   mkdir -p "$N_DATA/audio" && chmod 700 "$N_DATA/audio"
   chown -R 10001:10001 "$N_DATA/archive" "$N_DATA/backup-control" "$N_DATA/audio"
@@ -213,7 +235,17 @@ chown -R 10001:10001 "$DATA_DIR/archive" "$DATA_DIR/backup-control" "$DATA_DIR/a
 chmod 700 "$DATA_DIR/audio"   # session recordings: never backed up, deleted when the note is signed
 chmod 700 "$BACKUP_DIR"
 
-echo "Building and starting (first build compiles Rust: 5–15 minutes)..."
+# Server 0.27.0: Whisper runs inside this server. An old WHISPER_URL (the AI PC's whisper-server) is switched off
+# once, so recordings move to the server; put it back by hand only to use another computer on purpose.
+if grep -qE '^WHISPER_URL=[^[:space:]#]' .env && ! grep -q '^# whisper-moved-to-server' .env; then
+  sed -i -E 's/^(WHISPER_URL=.*)$/# \1   (switched off by the 0.27.0 installer: Whisper now runs in this server)/' .env
+  echo "# whisper-moved-to-server" >> .env
+  echo "Session recordings are now transcribed by this server (the old WHISPER_URL was switched off in .env)."
+  set -a; . ./.env; set +a; unset WHISPER_URL
+fi
+get_model "$DATA_DIR" || true
+
+echo "Building and starting (first build compiles Rust and whisper.cpp: 10–25 minutes)..."
 docker compose up -d --build
 site_health() {   # the website (phase 4a): a warning only, the clinic's API is what matters
   local host=${BIND_IP:-0.0.0.0}; [ "$host" = 0.0.0.0 ] && host=127.0.0.1
