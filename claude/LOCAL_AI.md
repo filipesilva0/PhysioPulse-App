@@ -52,5 +52,5 @@ npm run tauri:mac                   # .app/.dmg with libphysiopulse_ai.dylib in 
 
 ## Possible next steps
 
-- Transcribe session recordings on the Mac with large-v3 too (today they go to whisper `large-v3-turbo` on the AI PC); or switch the AI PC to large-v3.
+- Session recordings: since server 0.27.0 the clinic server transcribes them itself with Whisper large-v3 q5_0 (whisper.cpp in the server, CPU). The Mac's dictation stays on the Mac.
 - Let the server use the Mac as its AI computer, so the clinic assistant itself could run on the Air.

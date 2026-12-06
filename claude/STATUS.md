@@ -1,3 +1,11 @@
+## 2026-12-06 — Whisper in the clinic server (app 0.23.0, server 0.27.0)
+Owner: Whisper should be part of PhysioPulse, "the best model", and run "on the server" (DECISIONS 6 Dec). Sessions recorded on the iPhone, Mac or Windows are all transcribed by the clinic server.
+- Server (`stt.rs`): whisper.cpp via `whisper-rs` 0.16 (whisper.cpp 1.8.3), large-v3 q5_0 at `WHISPER_MODEL` (`/data/models/…`, read-only mount), loaded per recording on a blocking thread, progress and last speed in `/ai/status` › `speech`; missing model = recordings wait (`reason: no_model`). `WHISPER_URL` env still uses an external whisper-server. Removed: `/ai/speech/test`, `speech_url` in `/ai/settings`.
+- Docker: `cmake g++ make` in the build stage (built on the server itself, so native AVX2). Installer: downloads the model once (SHA-1 checked; a failed download only warns) and switches an old `WHISPER_URL` off once.
+- App: Settings › Local AI › "Transcrição: neste servidor" (ready, missing model, "A transcrever… 42%", last speed); recordings say "À espera do modelo de voz no servidor" and show the percentage.
+- **Proof:** `cargo test` 70 (incl. a real whisper.cpp run with its for-tests tiny model, and no log output), e2e_recording 73 and e2e_ai 54 passing, `tsc` clean, `build` and `build:preview`, screenshots light and dark. **Not verified here:** the Docker build (the sandbox's Docker has no package mirror) and the real model's speed and Portuguese quality on the i5-8500T (shown in Settings after the first session).
+- Next: Lotus "Share with my network" (the owner reports PhysioPulse can't reach Lotus: expected, Lotus listens on 127.0.0.1 only).
+
 ## 2026-12-06 — Local AI settings in Foco rows (app 0.22.1)
 Owner: "that ui looks ai made, integrate it better". Settings › Local AI is now grouped rows like Conta/Geral: Computador da IA (status line with a dot, Verificar, Alterar…), Chave, Transcrição das sessões (Alterar…); address/model/key and the whisper address are edited in sheets with Testar ligação at the leading edge. `Row` takes a ReactNode description. Proof: `tsc` clean, `build:preview`, screenshots light/dark (status, sheet after a test, after saving).
 Next: Whisper inside the desktop app for session recordings (owner, 6 Dec: "bundle whisper in the app, not the server"), replacing the external whisper-server.
