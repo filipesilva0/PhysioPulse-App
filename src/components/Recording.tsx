@@ -113,7 +113,7 @@ function statusText(r: RecordingRow, speechOn: boolean, L: (pt: string, en: stri
     case "ready": return L("Rascunho pronto para rever", "Draft ready to review");
     case "failed": return r.error === "no_speech" ? L("Não se ouviu conversa nesta gravação", "No conversation could be heard in this recording")
       : r.error === "stt_failed" ? L("A transcrição falhou no computador da IA", "Transcription failed on the AI computer")
-        : r.error === "ai_no_model" ? L("O modelo de IA escolhido não está instalado", "The chosen AI model isn’t installed")
+        : r.error === "ai_no_model" ? L("O computador da IA não tem o modelo escolhido", "The AI computer doesn’t have the chosen model")
           : L("A IA não conseguiu escrever um rascunho simples", "The AI couldn’t write a plain draft");
   }
 }

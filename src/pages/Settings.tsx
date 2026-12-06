@@ -908,62 +908,11 @@ function ServerSet() {
   );
 }
 
-interface AiCheck { available: boolean; reason?: "offline" | "no_model" | "not_local" | "error"; url: string; model: string; models: string[] }
-interface AiConf { url: string; model: string; url_in_app: boolean; model_in_app: boolean; server_url: string; server_model: string;
-  speech_url?: string; speech_url_in_app?: boolean; server_speech_url?: string; assistant_model?: string | null }
-interface AsstCheck { model: string; available: boolean; reason?: AiCheck["reason"]; own: boolean }
+interface AiCheck { available: boolean; reason?: "offline" | "bad_key" | "busy" | "no_model" | "not_local" | "error"; url: string; model: string; models: string[];
+  vision?: boolean | null; tools?: boolean }
+interface AiConf { url: string; model: string; key_set: boolean; key_in_app: boolean; url_in_app: boolean; model_in_app: boolean; server_url: string; server_model: string;
+  server_key_set: boolean; speech_url?: string; speech_url_in_app?: boolean; server_speech_url?: string }
 
-/** Settings › Local AI › Assistant: the assistant can have its own model (13 Nov 2026). It works with tools (looks
- *  things up, prepares changes), which needs a model that supports them — e.g. qwen3:8b on an 8 GB graphics card,
- *  qwen3:14b on 16 GB. Letters, notes and receipts keep the main model. Empty = the main model. */
-function AssistantModel({ conf, models, onSaved }: { conf: AiConf; models: string[]; onSaved: () => void }) {
-  const { L, toast } = useApp();
-  const saved = conf.assistant_model ?? "";
-  const [model, setModel] = useState(saved);
-  const [check, setCheck] = useState<AsstCheck | null>(null);
-  const [busy, setBusy] = useState<"" | "test" | "save">("");
-  const [err, setErr] = useState("");
-  useEffect(() => { api<{ assistant?: AsstCheck }>("GET", "/ai/status").then((r) => setCheck(r.assistant ?? null)).catch(() => setCheck(null)); }, []);
-  const changed = model.trim() !== saved;
-  const run = async (kind: "test" | "save") => {
-    setBusy(kind); setErr("");
-    try {
-      if (kind === "test") { const r = await api<AiCheck>("POST", "/ai/test", { assistant_model: model.trim() || conf.model }); setCheck({ model: r.model, available: r.available, reason: r.reason, own: !!model.trim() }); }
-      else { const r = await api<{ assistant: AsstCheck }>("PUT", "/ai/settings", { assistant_model: model.trim() }); setCheck(r.assistant); toast(L("Modelo do assistente guardado", "Assistant model saved")); onSaved(); }
-    } catch (e) { setCheck(null); setErr(isErr(e) ? e.message : String(e)); }
-    finally { setBusy(""); }
-  };
-  const text = (c: AsstCheck) => c.available ? L(`Ligado — o assistente usa ${c.model}.`, `Connected — the assistant uses ${c.model}.`)
-    : c.reason === "no_model" ? L(`O computador da IA não tem ${c.model}. Instale-o com: ollama pull ${c.model}`, `The AI computer doesn’t have ${c.model}. Install it with: ollama pull ${c.model}`)
-    : L("Sem resposta do Ollama. Veja o endereço acima.", "No answer from Ollama. Check the address above.");
-  return (
-    <>
-      <div className="group-title">{L("Assistente", "Assistant")}</div>
-      <div className="group pad">
-        <Field label={L("Modelo do assistente", "Assistant model")}>
-          <input className="input" value={model} onChange={(e) => setModel(e.target.value)} placeholder={L(`O mesmo (${conf.model})`, `The same (${conf.model})`)} list="ai-models" spellCheck={false} autoComplete="off" />
-        </Field>
-        <p className="small muted" style={{ margin: "-4px 0 12px" }}>
-          {L("O assistente consulta a app e prepara alterações com ferramentas: precisa de um modelo que as saiba usar. Com uma placa gráfica de 8 GB, qwen3:8b; com 16 GB, qwen3:14b. As cartas, as notas e os talões continuam com o modelo acima. Deixe vazio para usar o mesmo.",
-            "The assistant looks things up in the app and prepares changes with tools, so it needs a model that can use them. With an 8 GB graphics card, qwen3:8b; with 16 GB, qwen3:14b. Letters, notes and receipts keep the model above. Leave empty to use the same one.")}
-        </p>
-        {models.length > 0 && (
-          <div className="chips" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }} aria-label={L("Modelos instalados", "Installed models")}>
-            <span className="small muted" style={{ alignSelf: "center" }}>{L("Instalados:", "Installed:")}</span>
-            {models.map((m) => <button key={m} className="btn sm" aria-pressed={(model || conf.model) === m} onClick={() => setModel(m)}>{m}</button>)}
-          </div>
-        )}
-        {check && <p className="small" role="status" style={{ marginBottom: 12, display: "flex", gap: 6, alignItems: "flex-start" }}>
-          <Badge tone={check.available ? "ok" : "warn"}>{check.available ? L("Ligado", "Connected") : L("Sem ligação", "Not connected")}</Badge><span>{text(check)}</span></p>}
-        {err && <p className="err" role="alert" style={{ marginBottom: 12 }}>{err}</p>}
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <button className="btn" disabled={!!busy} aria-busy={busy === "test"} onClick={() => run("test")}><Plug />{busy === "test" ? L("A testar…", "Testing…") : L("Testar modelo", "Test Model")}</button>
-          <button className="btn pri" disabled={!!busy || !changed} aria-busy={busy === "save"} onClick={() => run("save")}>{L("Guardar", "Save")}</button>
-        </div>
-      </div>
-    </>
-  );
-}
 interface SpeechCheck { available: boolean; url: string; reason?: "not_set" | "not_local" | "offline" }
 
 /** Settings › Local AI › Speech to text: the whisper.cpp server on the AI PC that turns session recordings into text. */
@@ -996,7 +945,7 @@ function Speech({ conf, onSaved }: { conf: AiConf; onSaved: () => void }) {
           <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={server || "192.168.1.66"} spellCheck={false} autoComplete="off" inputMode="url" />
         </Field>
         <p className="small muted" style={{ margin: "-4px 0 12px" }}>
-          {L("Ex.: 192.168.1.66 (a porta 8178 é acrescentada). O programa corre no computador da IA, ao lado do Ollama. Deixe vazio para usar o do servidor", "E.g. 192.168.1.66 (port 8178 is added). The program runs on the AI computer, next to Ollama. Leave empty to use the server’s")}{server ? ` (${server})` : ""}.
+          {L("Ex.: 192.168.1.66 (a porta 8178 é acrescentada). O programa corre no computador da IA. Deixe vazio para usar o do servidor", "E.g. 192.168.1.66 (port 8178 is added). The program runs on the AI computer. Leave empty to use the server’s")}{server ? ` (${server})` : ""}.
         </p>
         {check && <p className="small" role="status" style={{ marginBottom: 12, display: "flex", gap: 6, alignItems: "flex-start" }}>
           <Badge tone={check.available ? "ok" : "warn"}>{check.available ? L("Ligada", "Connected") : L("Sem ligação", "Not connected")}</Badge><span>{text(check)}</span></p>}
@@ -1010,13 +959,16 @@ function Speech({ conf, onSaved }: { conf: AiConf; onSaved: () => void }) {
   );
 }
 
-/** Settings › Local AI: where Ollama is (this server or another clinic computer) and which model it uses.
- *  Owner only (the server checks). Try it before saving; empty fields go back to the server's own settings. */
+/** Settings › Local AI: the AI server on a clinic computer (5 Dec 2026: llama.cpp, e.g. shared by Lotus, or any
+ *  OpenAI-compatible server), its model and its key. Owner only (the server checks). Try it before saving; empty
+ *  fields go back to the server's own settings. The key is never shown again once saved. */
 function AI() {
   const { L, toast } = useApp();
   const conf = useApi<AiConf>("/ai/settings");
   const [url, setUrl] = useState("");
   const [model, setModel] = useState("");
+  // The key: null = keep the saved one; a string = what's being typed ("" = none / remove it).
+  const [key, setKey] = useState<string | null>(null);
   const [check, setCheck] = useState<AiCheck | null>(null);
   const [busy, setBusy] = useState<"" | "test" | "save">("");
   const [err, setErr] = useState("");
@@ -1026,58 +978,77 @@ function AI() {
   useEffect(() => {
     if (!conf.data || !fill.current) return;
     fill.current = false;
-    setUrl(conf.data.url_in_app ? conf.data.url : ""); setModel(conf.data.model_in_app ? conf.data.model : "");
+    setUrl(conf.data.url_in_app ? conf.data.url.replace(/^http:\/\//, "") : ""); setModel(conf.data.model_in_app ? conf.data.model : ""); setKey(null);
     api<AiCheck>("GET", "/ai/status").then(setCheck).catch(() => setCheck(null));
   }, [conf.data]);
-  const changed = !!conf.data && (url.trim() !== (conf.data.url_in_app ? conf.data.url : "") || model.trim() !== (conf.data.model_in_app ? conf.data.model : ""));
+  const d = conf.data;
+  const changed = !!d && (url.trim().replace(/^http:\/\//, "") !== (d.url_in_app ? d.url.replace(/^http:\/\//, "") : "") || model.trim() !== (d.model_in_app ? d.model : "") || key !== null);
   const run = async (kind: "test" | "save") => {
     setBusy(kind); setErr("");
     try {
-      const r = await api<AiCheck>(kind === "test" ? "POST" : "PUT", kind === "test" ? "/ai/test" : "/ai/settings", { url: url.trim(), model: model.trim() });
+      const body: Record<string, string> = { url: url.trim(), model: model.trim() };
+      if (key !== null) body.key = key.trim();
+      const r = await api<AiCheck>(kind === "test" ? "POST" : "PUT", kind === "test" ? "/ai/test" : "/ai/settings", body);
       setCheck(r);
       if (kind === "save") { toast(L("Definições da IA guardadas", "AI settings saved")); fill.current = true; conf.reload(); }
     } catch (e) { setCheck(null); setErr(isErr(e) ? e.message : String(e)); }
     finally { setBusy(""); }
   };
-  const statusText = (c: AiCheck) => c.available ? L(`Ligada — ${c.model} em ${c.url}`, `Connected — ${c.model} at ${c.url}`)
-    : c.reason === "offline" ? L(`Sem resposta em ${c.url}. Verifique se o computador está ligado, se o Ollama está a correr e se aceita ligações da rede (OLLAMA_HOST=0.0.0.0).`, `No answer at ${c.url}. Check the computer is on, Ollama is running and accepts network connections (OLLAMA_HOST=0.0.0.0).`)
-    : c.reason === "no_model" ? L(`O Ollama em ${c.url} não tem o modelo ${c.model}.${c.models.length ? " Escolha um dos que tem." : ` Instale-o com: ollama pull ${c.model}`}`, `Ollama at ${c.url} doesn’t have ${c.model}.${c.models.length ? " Pick one it has." : ` Install it with: ollama pull ${c.model}`}`)
+  const where = (c: AiCheck) => c.url.replace(/^http:\/\//, "");
+  const shown = (c: AiCheck) => c.model || c.models[0] || L("o modelo carregado", "the loaded model");
+  const statusText = (c: AiCheck) => c.available ? L(`Ligada — ${shown(c)} em ${where(c)}`, `Connected — ${shown(c)} at ${where(c)}`)
+    : c.reason === "offline" ? (c.url ? L(`Sem resposta em ${where(c)}. Verifique se o computador está ligado, se o servidor de IA está a correr (no Lotus: Partilhar com a rede) e se a firewall deixa passar a porta.`, `No answer at ${where(c)}. Check the computer is on, the AI server is running (in Lotus: Share with My Network) and the firewall allows the port.`)
+      : L("Ainda não há endereço. Escreva acima o do computador da IA.", "No address yet. Type the AI computer’s above."))
+    : c.reason === "bad_key" ? L("O computador da IA recusou a chave. Copie-a de novo (no Lotus: Partilhar com a rede).", "The AI computer refused the key. Copy it again (in Lotus: Share with My Network).")
+    : c.reason === "busy" ? L("O computador da IA está ocupado (a carregar o modelo, ou o Lotus está a fazer imagens). Tente daqui a pouco.", "The AI computer is busy (loading the model, or Lotus is making images). Try again in a moment.")
+    : c.reason === "no_model" ? L(`O computador da IA não tem o modelo ${c.model}.${c.models.length ? " Escolha o que ele tem." : ""}`, `The AI computer doesn’t have ${c.model}.${c.models.length ? " Pick the one it has." : ""}`)
     : c.reason === "not_local" ? L("Esse endereço não é de um computador da clínica.", "That address isn’t a computer in the clinic.")
-    : L("O Ollama respondeu com um erro.", "Ollama answered with an error.");
-  const models = check?.models ?? [];
+    : L("O servidor de IA respondeu com um erro.", "The AI server answered with an error.");
+  const models = [...new Set([...(check?.models ?? []), ...(model ? [model] : [])])];
   return (
     <>
-      <p className="sub" style={{ marginBottom: 14 }}>{L("A IA corre num computador da clínica (Ollama, e o whisper para a transcrição). Nada sai da clínica. O proprietário usa-a sempre; os fisioterapeutas só se lhes ligar a IA em Equipa. Propõe sempre antes de alterar.", "The AI runs on a computer in the clinic (Ollama, and whisper for transcription). Nothing leaves the clinic. The owner always has it; therapists only if you turn their AI on in Team. It always proposes before changing anything.")}</p>
-      {conf.error ? <p className="err" role="alert">{conf.error}</p> : !conf.data ? <div className="skel" style={{ height: 160 }} /> : (
+      <p className="sub" style={{ marginBottom: 14 }}>{L("A IA corre num computador da clínica: llama.cpp, Lotus, Ollama ou outro servidor compatível com OpenAI (e o whisper para a transcrição). Nada sai da clínica. O proprietário usa-a sempre; os fisioterapeutas só se lhes ligar a IA em Equipa. Propõe sempre antes de alterar.", "The AI runs on a computer in the clinic: llama.cpp, Lotus, Ollama or another OpenAI-compatible server (and whisper for transcription). Nothing leaves the clinic. The owner always has it; therapists only if you turn their AI on in Team. It always proposes before changing anything.")}</p>
+      {conf.error ? <p className="err" role="alert">{conf.error}</p> : !d ? <div className="skel" style={{ height: 160 }} /> : (
         <div className="group pad">
           <div className="grid2">
-            <Field label={L("Endereço do Ollama", "Ollama address")}>
-              <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={conf.data.server_url.replace(/^http:\/\//, "")} spellCheck={false} autoComplete="off" inputMode="url" />
+            <Field label={L("Endereço", "Address")}>
+              <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={d.server_url ? d.server_url.replace(/^http:\/\//, "") : "192.168.1.66:8081"} spellCheck={false} autoComplete="off" inputMode="url" />
             </Field>
             <Field label={L("Modelo", "Model")}>
-              <input className="input" value={model} onChange={(e) => setModel(e.target.value)} placeholder={conf.data.server_model} list="ai-models" spellCheck={false} autoComplete="off" />
-              <datalist id="ai-models">{models.map((m) => <option key={m} value={m} />)}</datalist>
+              <select className="input" value={model} onChange={(e) => setModel(e.target.value)}>
+                <option value="">{d.server_model ? L(`O do servidor (${d.server_model})`, `The Server’s (${d.server_model})`) : L("O que estiver carregado", "Whatever Is Loaded")}</option>
+                {models.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
             </Field>
           </div>
+          <Field label={L("Chave", "Key")}>
+            {key === null && d.key_set ? (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 30 }}>
+                <span className="small" style={{ flex: 1 }}>{d.key_in_app ? L("Definida", "Set") : L("Definida no servidor", "Set on the server")}</span>
+                <button className="btn sm" onClick={() => setKey("")}>{d.key_in_app ? L("Alterar", "Change") : L("Substituir", "Replace")}</button>
+              </div>
+            ) : (
+              <input className="input" type="password" value={key ?? ""} onChange={(e) => setKey(e.target.value)} placeholder={d.key_set ? L("Vazio = sem chave", "Empty = no key") : L("Se o servidor pedir uma", "If the server asks for one")} spellCheck={false} autoComplete="off" />
+            )}
+          </Field>
           <p className="small muted" style={{ margin: "-4px 0 12px" }}>
-            {L("Ex.: 192.168.1.66 (a porta 11434 é acrescentada). Só endereços da rede da clínica. Deixe vazio para usar o do servidor", "E.g. 192.168.1.66 (port 11434 is added). Only clinic-network addresses. Leave empty to use the server’s")} ({conf.data.server_url.replace(/^http:\/\//, "")} · {conf.data.server_model}).
+            {L("Ex.: 192.168.1.66 (a porta 8081 é acrescentada). Só endereços da rede da clínica. No Lotus, ligue Partilhar com a rede e copie a chave. Um só modelo faz tudo: para ler talões precisa do ficheiro de visão, e o assistente precisa de ferramentas.",
+              "E.g. 192.168.1.66 (port 8081 is added). Only clinic-network addresses. In Lotus, turn on Share with My Network and copy the key. One model does every job: reading receipts needs its vision file, and the assistant needs tools.")}
+            {d.server_url ? L(` Deixe vazio para usar o do servidor (${d.server_url.replace(/^http:\/\//, "")}).`, ` Leave empty to use the server’s (${d.server_url.replace(/^http:\/\//, "")}).`) : ""}
           </p>
-          {models.length > 0 && (
-            <div className="chips" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }} aria-label={L("Modelos instalados", "Installed models")}>
-              <span className="small muted" style={{ alignSelf: "center" }}>{L("Instalados:", "Installed:")}</span>
-              {models.map((m) => <button key={m} className="btn sm" aria-pressed={(model || conf.data!.model) === m} onClick={() => setModel(m)}>{m}</button>)}
-            </div>
-          )}
-          {check && <p className="small" role="status" style={{ marginBottom: 12, display: "flex", gap: 6, alignItems: "flex-start" }}>
+          {check && <p className="small" role="status" style={{ marginBottom: 8, display: "flex", gap: 6, alignItems: "flex-start" }}>
             <Badge tone={check.available ? "ok" : "warn"}>{check.available ? L("Ligada", "Connected") : L("Sem ligação", "Not connected")}</Badge><span>{statusText(check)}</span></p>}
+          {check?.available && check.vision === false && <p className="small" role="status" style={{ marginBottom: 8, display: "flex", gap: 6, alignItems: "flex-start" }}>
+            <Badge tone="warn">{L("Imagens", "Pictures")}</Badge><span>{L("Este modelo não lê imagens: a leitura de talões não vai funcionar.", "This model can’t read pictures: reading receipts won’t work.")}</span></p>}
+          {check?.available && check.tools === false && <p className="small" role="status" style={{ marginBottom: 8, display: "flex", gap: 6, alignItems: "flex-start" }}>
+            <Badge tone="warn">{L("Ferramentas", "Tools")}</Badge><span>{L("Este modelo não usa ferramentas: o assistente vai responder em modo simples.", "This model can’t use tools: the assistant will answer in simple mode.")}</span></p>}
           {err && <p className="err" role="alert" style={{ marginBottom: 12 }}>{err}</p>}
-          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
             <button className="btn" disabled={!!busy} aria-busy={busy === "test"} onClick={() => run("test")}><Plug />{busy === "test" ? L("A testar…", "Testing…") : L("Testar ligação", "Test Connection")}</button>
             <button className="btn pri" disabled={!!busy || !changed} aria-busy={busy === "save"} onClick={() => run("save")}>{L("Guardar", "Save")}</button>
           </div>
         </div>
       )}
-      {conf.data && <AssistantModel conf={conf.data} models={models} onSaved={conf.reload} />}
       {conf.data && <Speech conf={conf.data} onSaved={conf.reload} />}
       <div className="group-title">{L("Onde se usa", "Where it’s used")}</div>
       <div className="group">

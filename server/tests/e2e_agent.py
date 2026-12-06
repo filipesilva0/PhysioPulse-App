@@ -1,7 +1,7 @@
 # End-to-end test of the assistant with tools (13 Nov 2026): it looks things up through the app's own endpoints as
 # the person asking (same reach as their role), every change waits for Apply, dates are worked out by the server.
-# Needs a running server with an EMPTY database, started with OLLAMA_URL=http://127.0.0.1:11993 (this test runs a
-# stand-in for Ollama there that plays a model with tools, following a script). PSQL_URL adds database checks;
+# Needs a running server with an EMPTY database, started with AI_URL=http://127.0.0.1:11993 (this test runs a
+# stand-in for the AI server (fake_llama.py, OpenAI protocol) there that plays a model with tools, following a script). PSQL_URL adds database checks;
 # LOG = the server's log (no names, no prompts).
 # Run: PSQL_URL=postgres://… LOG=server.log python3 server/tests/e2e_agent.py
 import os, sys, json, re, threading, subprocess, requests, pyotp
@@ -25,39 +25,20 @@ def call(method, path, tok=None, json=None):
 def sql(q):
     return subprocess.run(['psql', PSQL, '-tAc', q], capture_output=True, text=True).stdout.strip()
 
-# ── a stand-in for Ollama with tools: answers each /api/chat from a script ──
+# ── a stand-in for the AI server (fake_llama.py, OpenAI protocol) with tools: answers each /api/chat from a script ──
 chats = []          # every /api/chat request body
 script = []         # what to answer next: {'calls': [(name, args)]} or {'text': '…'} or {'raw': '…'}
-class Fake(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        self.reply(200, {'models': [{'name': 'qwen3:8b'}, {'name': 'gemma4:12b'}]})
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path == '/api/show': return self.reply(200 if body['model'] in ('qwen3:8b', 'gemma4:12b') else 404, {'details': {}})
-        if self.path == '/api/chat':
-            chats.append(body)
-            step = script.pop(0) if script else {'text': 'Pronto.'}
-            if 'calls' in step:
-                msg = {'role': 'assistant', 'content': '', 'tool_calls': [{'function': {'name': n, 'arguments': a}} for n, a in step['calls']]}
-            elif 'raw' in step:
-                msg = {'role': 'assistant', 'content': step['raw']}
-            else:
-                msg = {'role': 'assistant', 'content': step['text']}
-            # Streamed, like Ollama: the text in two pieces, then the end.
-            lines = [{'message': {'role': 'assistant', 'content': msg['content'][:3]}, 'done': False},
-                     {'message': {**msg, 'content': msg['content'][3:]}, 'done': False},
-                     {'message': {'role': 'assistant', 'content': ''}, 'done': True}]
-            data = ''.join(json.dumps(l) + '\n' for l in lines).encode()
-            self.send_response(200); self.send_header('Content-Type', 'application/x-ndjson'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-            return self.wfile.write(data)
-        self.reply(200, {'done': True, 'response': 'Resumo do mês.'})
-    def reply(self, code, out):
-        data = json.dumps(out).encode()
-        self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-        self.wfile.write(data)
-fake = HTTPServer(('127.0.0.1', 11993), Fake)
-threading.Thread(target=fake.serve_forever, daemon=True).start()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_llama
+def _step(body):
+    if not body.get('tools'):
+        return {'content': 'Resumo do mês.'}
+    chats.append(fake_llama.as_ollama(body))
+    step = script.pop(0) if script else {'text': 'Pronto.'}
+    if 'calls' in step:
+        return {'tool_calls': [{'name': n, 'arguments': a} for n, a in step['calls']]}
+    return {'content': step.get('raw', step.get('text', ''))}
+fake = fake_llama.start(11993, ['qwen3:8b', 'gemma4:12b'], _step)
 
 # ── people ──
 r = call('POST', '/setup', json={'clinic_name': 'Clínica Teste', 'name': 'Filipe Sousa', 'email': 'filipe@clinica.pt', 'password': 'correct horse battery'})
@@ -259,17 +240,12 @@ ok('no tool called' in tool_results(chats[1])[0] and r.json()['change'] is None,
 r = ask(owner, 'faz qualquer coisa', [{'calls': [('move_appointment', {'ref': 'ffffff99', 'time': '10:00'})]}] * 6)
 ok(r.status_code == 200 and r.json()['change'] is None and len(chats) <= 5, 'a model that keeps failing stops after a few tries with a sentence')
 
-# ── the assistant's own model (Settings › Local AI) ──
-s = call('PUT', '/ai/settings', owner, {'assistant_model': 'qwen3:8b'}).json()
-ok(s['assistant']['model'] == 'qwen3:8b' and s['assistant']['own'] is True and s['assistant']['available'] is True, 'the owner sets a model for the assistant')
-ok(call('GET', '/ai/settings', owner).json()['assistant_model'] == 'qwen3:8b' and call('GET', '/ai/settings', owner).json()['model'] != 'qwen3:8b', 'the main model stays as it was')
+# ── one model for every job (5 Dec 2026): the assistant uses the main one ──
 ask(owner, 'olá', [{'text': 'Olá.'}])
-ok(chats[0]['model'] == 'qwen3:8b', 'the assistant uses it')
-ok(call('GET', '/ai/status', recep).json()['assistant']['model'] == 'qwen3:8b', 'status shows the assistant’s model to whoever uses it')
-ok(call('PUT', '/ai/settings', ther, {'assistant_model': 'x'}).status_code == 403, 'only the owner changes it')
-ok(call('POST', '/ai/test', owner, {'assistant_model': 'nao-existe:1b'}).json()['available'] is False, 'testing a model that isn’t installed says so')
-s = call('PUT', '/ai/settings', owner, {'assistant_model': ''}).json()
-ok(s['assistant']['own'] is False, 'empty: back to the main model')
+st = call('GET', '/ai/status', recep).json()
+ok(st['assistant']['own'] is False and st['assistant']['model'] == call('GET', '/ai/settings', owner).json()['model'], 'the assistant uses the main model')
+ok('assistant_model' not in call('GET', '/ai/settings', owner).json(), 'no separate assistant model setting any more')
+ok(all(m.get('tool_call_id', '').startswith('call_') for b in chats for m in b['messages'] if m['role'] == 'tool'), 'tool answers point back to their call')
 
 # English
 r = ask(owner, 'what do we have on Thursday?', [{'calls': [('agenda', {'from': 'Thursday'})]}, {'text': 'One session.'}], lang='en')

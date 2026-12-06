@@ -1,6 +1,6 @@
 # End-to-end test of the assistant's schedule jobs and one-press booking of requests (11 Nov 2026).
-# Needs a running server with an EMPTY database, started with OLLAMA_URL=http://127.0.0.1:11994 (this test runs a
-# stand-in for Ollama there). PSQL_URL adds database checks; LOG = the server's log (no names, no prompts).
+# Needs a running server with an EMPTY database, started with AI_URL=http://127.0.0.1:11994 (this test runs a
+# stand-in for the AI server (fake_llama.py, OpenAI protocol) there). PSQL_URL adds database checks; LOG = the server's log (no names, no prompts).
 # Run: PSQL_URL=postgres://… LOG=server.log python3 server/tests/e2e_agenda.py
 import os, sys, json, re, threading, subprocess, requests, pyotp
 from datetime import date, datetime, timedelta
@@ -23,26 +23,18 @@ def call(method, path, tok=None, json=None):
 def sql(q):
     return subprocess.run(['psql', PSQL, '-tAc', q], capture_output=True, text=True).stdout.strip()
 
-# ── a stand-in for Ollama that answers whatever intent the test sets ──
+# ── a stand-in for the AI server (fake_llama.py, OpenAI protocol) that answers whatever intent the test sets ──
 asked = []
 mode = {'intent': {'skill': 'answer', 'reply': 'Olá.'}}
-class Fake(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        self.reply(200, {'models': [{'name': 'gemma4:12b'}]})
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        asked.append(body)
-        if self.path == '/api/show': return self.reply(200, {'details': {}})
-        # This stand-in plays a model without tools (like gemma): the assistant falls back to its one-step mode (13 Nov 2026).
-        if self.path == '/api/chat': return self.reply(400, {'error': 'registry.ollama.ai/library/gemma4:12b does not support tools'})
-        self.reply(200, {'model': body.get('model'), 'done': True, 'response': json.dumps(mode['intent'])})
-    def reply(self, code, out):
-        data = json.dumps(out).encode()
-        self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers()
-        self.wfile.write(data)
-fake = HTTPServer(('127.0.0.1', 11994), Fake)
-threading.Thread(target=fake.serve_forever, daemon=True).start()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_llama
+def _answer(body):
+    asked.append(fake_llama.as_ollama(body))
+    # This stand-in plays a server that can't use tools: the assistant falls back to its one-step mode (13 Nov 2026).
+    if body.get('tools'):
+        return {'status': 500, 'error': {'code': 500, 'message': 'tools param requires --jinja flag', 'type': 'server_error'}}
+    return {'content': json.dumps(mode['intent'])}
+fake = fake_llama.start(11994, ['gemma4:12b'], _answer)
 
 # ── people ──
 r = call('POST', '/setup', json={'clinic_name': 'Clínica Teste', 'name': 'Filipe Sousa', 'email': 'filipe@clinica.pt', 'password': 'correct horse battery'})

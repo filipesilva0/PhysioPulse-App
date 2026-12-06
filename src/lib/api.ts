@@ -57,10 +57,13 @@ const LOCAL: Record<string, [string, string]> = {
   no_downloads: ["Não foi possível encontrar a pasta Transferências.", "Can’t find the Downloads folder."],
   save_failed: ["Não foi possível guardar o ficheiro em Transferências.", "Couldn’t save the file in Downloads."],
   // Local AI (server/src/routes/letters.rs ai_draft)
-  ai_offline: ["Sem resposta da IA local. Verifique se o computador da IA está ligado e o Ollama a correr, e o endereço em Definições › IA local.", "Can’t reach the local AI. Check the AI computer is on and Ollama is running, and its address in Settings › Local AI."],
-  ai_no_model: ["O modelo escolhido não está instalado no computador da IA. Escolha outro em Definições › IA local.", "The chosen model isn’t installed on the AI computer. Choose another in Settings › Local AI."],
+  ai_offline: ["Sem resposta do computador da IA. Verifique se está ligado, se o servidor de IA está a correr, e o endereço em Definições › IA local.", "Can’t reach the AI computer. Check it’s on, the AI server is running, and its address in Settings › Local AI."],
+  ai_no_model: ["O computador da IA não tem o modelo escolhido. Escolha o que ele tem em Definições › IA local.", "The AI computer doesn’t have the chosen model. Choose the one it has in Settings › Local AI."],
   ai_failed: ["A IA não conseguiu acabar. Tente de novo, ou faça-o à mão.", "The AI couldn’t finish. Try again, or do it by hand."],
-  ai_no_vision: ["O modelo de IA escolhido não lê imagens. Escolha um que leia (por exemplo gemma3:12b ou qwen2.5vl:7b) em Definições › IA local, ou escreva os dados.", "The chosen AI model can’t read pictures. Choose one that can (for example gemma3:12b or qwen2.5vl:7b) in Settings › Local AI, or type the details."],
+  ai_no_vision: ["O modelo de IA não lê imagens. Use um modelo com o ficheiro de visão, ou escreva os dados.", "The AI model can’t read pictures. Use a model with its vision file, or type the details."],
+  ai_bad_key: ["O computador da IA recusou a chave. Verifique a chave em Definições › IA local.", "The AI computer refused the key. Check the key in Settings › Local AI."],
+  ai_busy: ["O computador da IA está ocupado. Tente daqui a pouco.", "The AI computer is busy. Try again in a moment."],
+  ai_too_long: ["Isto é demasiado longo para o contexto da IA. Aumente o contexto no computador da IA (32K ou mais).", "This is too long for the AI’s context. Raise the context on the AI computer (32K or more)."],
   ai_scan_pdf: ["Este PDF é uma digitalização, por isso a IA não o consegue ler. Anexe uma foto do talão, ou escreva os dados.", "This PDF is a scanned picture, so the AI can’t read it. Add a photo of the receipt instead, or type the details."],
   ai_heic: ["A IA não lê fotos HEIC. Use JPEG ou PDF (no iPhone: Definições › Câmara › Formatos › Mais compatível), ou escreva os dados.", "The AI can’t read HEIC photos. Use a JPEG or PDF (on an iPhone: Settings › Camera › Formats › Most Compatible), or type the details."],
   // Generic server answers (server/src/error.rs)

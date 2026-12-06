@@ -14,7 +14,7 @@ The desktop app has its own C++ module, `src-tauri/native/`, built into the app 
 - C interface: `native/include/physiopulse_ai.h` (`pp_chat_*`, `pp_stt_*`).
 - Rust: `src-tauri/src/local_ai.rs` — `local_ai_status`, `local_chat` (streams over a Tauri `Channel`), `local_chat_stop`, `local_transcribe` (raw body: float32 16 kHz mono; header `x-lang`; progress as the `local-stt-progress` event), `local_transcribe_stop`, `local_ai_unload`, `local_ai_open_folder`. Each model loads on first use and is let go after 10 idle minutes.
 - UI (`src/components/LocalChat.tsx`, `src/lib/localAi.ts`): the Assistant panel has **Clínica | Neste Mac** (Neste PC on Windows) when the module is in the build, and a **Ditar** mic button beside the text field in both modes: press, speak, press again; the text is added to the field to check and send. The browser preview has stand-ins.
-- **"Neste Mac" has no tools and sees no clinic data**: only what the person types or dictates. The clinic assistant (tools, agenda, files) stays on the AI PC through the server, unchanged.
+- **"Neste Mac" has no tools and sees no clinic data**: only what the person types or dictates. The clinic assistant (tools, agenda, files) stays on the AI PC through the server (since 5 Dec 2026 an OpenAI-compatible server: Lotus's shared llama.cpp, see `server/src/ai.rs`).
 
 ## Speech-to-text: quality settings
 
