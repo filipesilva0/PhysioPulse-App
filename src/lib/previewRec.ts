@@ -43,7 +43,7 @@ export function previewRec(method: string, path: string, body: unknown, m: M, ro
         id: r.id, status: status(r), seconds: r.seconds, template: r.template, lang: r.lang, error: r.failed && r.failed !== "waiting" ? r.failed : "", note_id: null,
         created_by: r.created_by, created_by_name: "Filipe Silva", created_at: r.created_at, ready_at: null, delete_after: new Date(Date.parse(r.created_at) + 30 * 864e5).toISOString(),
       })).reverse();
-      return { recordings: rows, speech: { available: false, url: "http://192.168.1.66:8178", reason: "offline" } };
+      return { recordings: rows, speech: { available: true, url: "", engine: "server", busy: false, progress: 0 } };
     }
     if (method === "POST") {
       const id = `rec-${++n}`;

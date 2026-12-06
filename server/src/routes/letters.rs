@@ -621,7 +621,7 @@ pub async fn ai_draft(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>,
 }
 
 /// Owner, and therapists with AI on: is the local AI there? `{available, url, model, reason?, models, speech}`
-/// (`speech`: the speech-to-text server, `{available, url, reason?}`).
+/// (`speech`: speech-to-text, `stt::status()`: this server's whisper.cpp, or `WHISPER_URL`).
 pub async fn ai_status(a: Auth) -> ApiResult<Json<Value>> {
     // Whoever may use any AI feature (the assistant included) may see whether the AI PC is on.
     if !auth::assistant_allowed(&a.staff) {
@@ -638,24 +638,6 @@ fn assistant_status(main: &Value) -> Value {
     json!({ "model": ai::model(), "available": main["available"], "reason": main["reason"], "own": false })
 }
 
-#[derive(Deserialize)]
-pub struct SpeechReq { url: Option<String> }
-
-fn speech_input(u: Option<&str>) -> ApiResult<Option<String>> {
-    match u.map(str::trim) {
-        None | Some("") => Ok(None),
-        Some(u) => crate::ai::normalise_port(u, crate::stt::DEFAULT_PORT).map(Some)
-            .ok_or(AppError::BadRequest("Use the address of a computer in the clinic, like 192.168.1.66 or 100.86.97.21:8178. Internet addresses aren’t allowed.")),
-    }
-}
-
-/// Owner: try a speech-to-text address before saving it. Nothing is stored.
-pub async fn speech_test(a: Auth, Json(r): Json<SpeechReq>) -> ApiResult<Json<Value>> {
-    a.require(&["owner"])?;
-    let url = speech_input(r.url.as_deref())?.unwrap_or_else(crate::stt::env_url);
-    Ok(Json(crate::stt::check(&url).await))
-}
-
 /// Owner: where the local AI is, which model it uses, whether a key is set, and where each comes from.
 /// Never the key itself.
 pub async fn ai_settings(a: Auth) -> ApiResult<Json<Value>> {
@@ -664,7 +646,7 @@ pub async fn ai_settings(a: Auth) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "url": ai::url(), "model": ai::model(), "key_set": ai::key().is_some(), "url_in_app": url_in_app, "model_in_app": model_in_app,
         "key_in_app": ai::key_set(), "server_url": ai::env_url(), "server_model": ai::env_model(), "server_key_set": ai::env_key().is_some(),
-        "speech_url": crate::stt::url(), "speech_url_in_app": crate::stt::chosen_in_app(), "server_speech_url": crate::stt::env_url(),
+        "speech": crate::stt::cached_status().await,
     })))
 }
 
@@ -674,8 +656,6 @@ pub struct AiSettingsReq {
     model: Option<String>,
     /// The key the AI server asks for (absent = unchanged / the saved one, "" = none).
     key: Option<String>,
-    /// The speech-to-text server (absent = unchanged, "" = back to WHISPER_URL).
-    speech_url: Option<String>,
 }
 
 fn ai_input(r: &AiSettingsReq) -> ApiResult<(Option<String>, Option<String>)> {
@@ -717,10 +697,9 @@ pub async fn ai_test(a: Auth, Json(r): Json<AiSettingsReq>) -> ApiResult<Json<Va
 pub async fn put_ai_settings(State(s): State<AppState>, a: Auth, Json(r): Json<AiSettingsReq>) -> ApiResult<Json<Value>> {
     a.require(&["owner"])?;
     let (url, model) = ai_input(&r)?;
-    let speech = r.speech_url.as_deref().map(|u| speech_input(Some(u))).transpose()?;
     let key = r.key.as_deref().map(key_input).transpose()?;
-    // Only the speech-to-text address or the key sent: the AI's address and model stay as they are.
-    if (r.speech_url.is_none() && r.key.is_none()) || r.url.is_some() || r.model.is_some() {
+    // Only the key sent: the AI's address and model stay as they are.
+    if r.key.is_none() || r.url.is_some() || r.model.is_some() {
         sqlx::query("UPDATE clinic SET ai_url = $1, ai_model = $2 WHERE id = 1").bind(&url).bind(&model).execute(&s.pool).await?;
         ai::set_chosen(url.clone(), model.clone());
     }
@@ -730,11 +709,6 @@ pub async fn put_ai_settings(State(s): State<AppState>, a: Auth, Json(r): Json<A
         sqlx::query("UPDATE clinic SET ai_key = $1 WHERE id = 1").bind(&sealed).execute(&s.pool).await?;
         ai::set_key(k);
         detail.push_str(" · key changed");
-    }
-    if let Some(sp) = speech {
-        sqlx::query("UPDATE clinic SET stt_url = $1 WHERE id = 1").bind(&sp).execute(&s.pool).await?;
-        crate::stt::set_chosen(sp);
-        detail.push_str(&format!(" · speech {}", crate::stt::url()));
     }
     auth::log(&s.pool, Some(a.staff.id), "ai.settings_changed", None, &a.device, &detail).await;
     let mut v = ai::status().await;

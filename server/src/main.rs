@@ -224,7 +224,6 @@ pub fn app(state: auth::AppState) -> Router {
         .route("/recordings/:id/finish", post(rec::finish))
         .route("/recordings/:id/retry", post(rec::retry))
         .route("/recordings/:id/audio", get(rec::audio))
-        .route("/ai/speech/test", post(lt::speech_test))
         // PhysioPulse plan, phase 4a: the public website (Settings › Website, owner).
         .route("/website", get(web::get).put(web::put))
         .route("/website/team/:id", put(web::put_person))
@@ -288,7 +287,6 @@ async fn main() {
         Err(e) => panic!("{e}"),
     }
     ai::load(&pool).await;
-    stt::load(&pool).await;
 
     // The website's database login (phase 4a).
     let _ = routes::portal::INTERNAL_KEY.set(db::portal_internal_key(env::var("PORTAL_DB_PASSWORD").ok().as_deref()));

@@ -237,19 +237,14 @@ ok(call('PATCH', f'/staff/{ana}', owner, {'ai_enabled': False}).status_code == 2
 log = call('GET', '/access-log?actions=staff.', owner).json()
 ok(sum(x['action'] in ('staff.ai_on', 'staff.ai_off') for x in log) == 5, 'switching AI on and off is logged')
 
-# ── settings: where the speech-to-text runs ──
-ok(call('PUT', '/ai/settings', owner, {'speech_url': 'api.openai.com'}).status_code == 400, 'an internet address is refused for speech-to-text')
+# ── settings: where the speech-to-text runs (server 0.27.0: this server, or WHISPER_URL; not set in the app) ──
+st = call('GET', '/ai/settings', owner).json()
+ok(st['speech']['engine'] == 'remote' and st['speech']['url'] == 'http://127.0.0.1:11996' and 'speech_url' not in st, 'settings show where speech-to-text runs (WHISPER_URL here)')
+call('PUT', '/ai/settings', owner, {'url': '127.0.0.1:11995', 'model': 'gemma4:12b'})
 r = call('PUT', '/ai/settings', owner, {'speech_url': '192.168.1.66'})
 st = call('GET', '/ai/settings', owner).json()
-ok(r.status_code == 200 and st['speech_url'] == 'http://192.168.1.66:8178' and st['speech_url_in_app'], 'a clinic address is saved, with the default port')
-call('PUT', '/ai/settings', owner, {'url': '127.0.0.1:11995', 'model': 'gemma4:12b'})
-call('PUT', '/ai/settings', owner, {'speech_url': '192.168.1.67'})
-st = call('GET', '/ai/settings', owner).json()
-ok(st['url'] == 'http://127.0.0.1:11995' and st['model'] == 'gemma4:12b' and st['speech_url'] == 'http://192.168.1.67:8178', 'changing only the speech address keeps the AI’s address and model')
-ok(call('POST', '/ai/speech/test', owner, {'url': '127.0.0.1:11996'}).json()['available'] is True, 'Test finds the whisper server')
-ok(call('POST', '/ai/speech/test', ther, {'url': '127.0.0.1:11996'}).status_code == 403, 'only the owner changes AI settings')
-call('PUT', '/ai/settings', owner, {'speech_url': ''})
-ok(call('GET', '/ai/settings', owner).json()['speech_url'] == 'http://127.0.0.1:11996', 'empty goes back to the server’s WHISPER_URL')
+ok(st['speech']['url'] == 'http://127.0.0.1:11996', 'the app can no longer point speech-to-text elsewhere')
+ok(call('POST', '/ai/speech/test', owner, {'url': '127.0.0.1:11996'}).status_code in (404, 405), 'the old speech address test is gone')
 
 if LOG:
     text = open(LOG, encoding='utf-8', errors='replace').read()

@@ -416,7 +416,7 @@ function previewLegal(method: string, seg: string[], b: Body, m: M): unknown {
 // ───────── reimbursement pack and discharge letters (same rules as server/src/routes/letters.rs) ─────────
 
 type LetterRow = { id: string; patient_id: string; lang: "pt" | "en"; addressee: string; body: string; ai_drafted: boolean; created_by: string; created_at: string; updated_at: string; approved_by: string | null; approved_at: string | null; document_id: string | null };
-const aiConf: { url: string | null; model: string | null; key: string | null; speech?: string | null } = { url: null, model: null, key: null, speech: null };
+const aiConf: { url: string | null; model: string | null; key: string | null } = { url: null, model: null, key: null };
 const letters: LetterRow[] = [];
 const proIds: Record<string, string> = { fs: "", ar: "" };
 const dmy = (iso: string) => { const d = iso.length <= 10 ? new Date(iso + "T12:00:00") : new Date(iso); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
@@ -554,18 +554,12 @@ function previewLetters(method: string, seg: string[], path: string, b: Body, m:
     };
     const SERVER = { url: "", model: "" };
     const cur = () => ({ url: aiConf.url ?? SERVER.url, model: aiConf.model ?? SERVER.model });
-    const speech = () => ({ available: false, url: aiConf.speech ?? "http://192.168.1.66:8178", reason: "offline" });
+    // Speech-to-text runs in the clinic server (server 0.27.0); the stand-in has its model and one measured run.
+    const speech = () => ({ available: true, url: "", engine: "server", model: "large-v3", busy: false, progress: 0, last: { audio_s: 2700, took_s: 3060 } });
     const asst = () => { const c = cur(); const k = fakeCheck(c.url, c.model, aiConf.key); return { model: c.model, available: k.available, reason: k.reason, own: false }; };
     if (method === "GET" && seg[1] === "status") { const c = cur(); return { ...fakeCheck(c.url, c.model, aiConf.key), speech: speech(), assistant: asst() }; }
     if (method === "GET" && seg[1] === "settings") { const c = cur(); return { ...c, key_set: aiConf.key != null, key_in_app: aiConf.key != null, url_in_app: aiConf.url !== null, model_in_app: aiConf.model !== null,
-      server_url: SERVER.url, server_model: SERVER.model, server_key_set: false,
-      speech_url: aiConf.speech ?? "http://192.168.1.66:8178", speech_url_in_app: aiConf.speech != null, server_speech_url: "http://192.168.1.66:8178" }; }
-    if (method === "POST" && seg[1] === "speech") { const u = s(b.url); const url = u ? norm(u.includes(":") ? u : `${u}:8178`) : "http://192.168.1.66:8178";
-      if (u && !url) fail(400, m("Use o endereço de um computador da clínica, como 192.168.1.66 ou 100.86.97.21:8178. Endereços da internet não são permitidos.", "Use the address of a computer in the clinic, like 192.168.1.66 or 100.86.97.21:8178. Internet addresses aren’t allowed."));
-      return new Promise((res) => setTimeout(() => res({ available: false, url, reason: "offline" }), 600)); }
-    if (method === "PUT" && seg[1] === "settings" && "speech_url" in b && !("url" in b)) { const u = s(b.speech_url); const url = u ? norm(u.includes(":") ? u : `${u}:8178`) : null;
-      if (u && !url) fail(400, m("Use o endereço de um computador da clínica, como 192.168.1.66 ou 100.86.97.21:8178. Endereços da internet não são permitidos.", "Use the address of a computer in the clinic, like 192.168.1.66 or 100.86.97.21:8178. Internet addresses aren’t allowed."));
-      aiConf.speech = url; audit("ai.settings_changed", null, `speech ${url ?? "server"}`); const c = cur(); return { ...fakeCheck(c.url, c.model, aiConf.key), speech: speech() }; }
+      server_url: SERVER.url, server_model: SERVER.model, server_key_set: false, speech: speech() }; }
     if (method === "POST" && seg[1] === "test") { const i = input(); return new Promise((res) => setTimeout(() => res(fakeCheck(i.url ?? SERVER.url, i.model ?? SERVER.model, i.key === undefined ? aiConf.key : (i.key || null), true)), 600)); }
     if (method === "PUT" && seg[1] === "settings") { const i = input(); aiConf.url = i.url; aiConf.model = i.model; if (i.key !== undefined) aiConf.key = i.key || null;
       audit("ai.settings_changed", null, `${cur().url} · ${cur().model}${i.key !== undefined ? " · key changed" : ""}`); const c = cur(); return { ...fakeCheck(c.url, c.model, aiConf.key), speech: speech(), assistant: asst() }; }

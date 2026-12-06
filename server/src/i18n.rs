@@ -388,8 +388,6 @@ pub const PT: &[(&str, &str)] = &[
      "Use uma taxa entre 0 e 100 %."),
     ("Use the address of a computer in the clinic, like 192.168.1.66 or 192.168.1.66:8081. Internet addresses aren’t allowed.",
      "Use o endereço de um computador da clínica, como 192.168.1.66 ou 192.168.1.66:8081. Endereços da internet não são permitidos."),
-    ("Use the address of a computer in the clinic, like 192.168.1.66 or 100.86.97.21:8178. Internet addresses aren’t allowed.",
-     "Use o endereço de um computador da clínica, como 192.168.1.66 ou 100.86.97.21:8178. Endereços da internet não são permitidos."),
     ("Use the email address the invite was sent to.",
      "Use o endereço de email para onde foi enviado o convite."),
     ("Write plain text, without < or >.",

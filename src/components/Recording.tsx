@@ -103,16 +103,21 @@ export function RecordingPill() {
   );
 }
 
+/** Speech-to-text as the server reports it (`stt::status`): this server's Whisper, or WHISPER_URL. */
+type Speech = { available: boolean; reason?: string; busy?: boolean; progress?: number };
+
 /** What the status means, in words that say what happens next. */
-function statusText(r: RecordingRow, speechOn: boolean, L: (pt: string, en: string) => string): string {
+function statusText(r: RecordingRow, speech: Speech | undefined, L: (pt: string, en: string) => string): string {
   switch (r.status) {
     case "recording": return L("Gravação interrompida antes de terminar", "Recording stopped before it finished");
-    case "queued": return speechOn ? L("Na fila para a IA local…", "Waiting in line for the local AI…") : L("À espera do computador da IA (desligado ou sem resposta)", "Waiting for the AI computer (off or not answering)");
-    case "transcribing": return L("A transcrever a conversa…", "Transcribing the conversation…");
+    case "queued": return speech?.available ? L("Na fila para a IA local…", "Waiting in line for the local AI…")
+      : speech?.reason === "no_model" || speech?.reason === "bad_model" ? L("À espera do modelo de voz no servidor (corra o instalador do servidor)", "Waiting for the speech model on the server (run the server installer)")
+        : L("À espera do computador da IA (desligado ou sem resposta)", "Waiting for the AI computer (off or not answering)");
+    case "transcribing": return speech?.busy && speech.progress ? L(`A transcrever a conversa… ${speech.progress}%`, `Transcribing the conversation… ${speech.progress}%`) : L("A transcrever a conversa…", "Transcribing the conversation…");
     case "drafting": return L("A escrever o rascunho da nota a partir da conversa…", "Writing the draft note from the conversation…");
     case "ready": return L("Rascunho pronto para rever", "Draft ready to review");
     case "failed": return r.error === "no_speech" ? L("Não se ouviu conversa nesta gravação", "No conversation could be heard in this recording")
-      : r.error === "stt_failed" ? L("A transcrição falhou no computador da IA", "Transcription failed on the AI computer")
+      : r.error === "stt_failed" ? L("A transcrição falhou", "Transcription failed")
         : r.error === "ai_no_model" ? L("O computador da IA não tem o modelo escolhido", "The AI computer doesn’t have the chosen model")
           : L("A IA não conseguiu escrever um rascunho simples", "The AI couldn’t write a plain draft");
   }
@@ -122,7 +127,7 @@ function statusText(r: RecordingRow, speechOn: boolean, L: (pt: string, en: stri
 export function Recordings({ pid, onReview }: { pid: string; onReview: (d: RecordingDraft) => void }) {
   const { L, lang, toast, confirm, openSheet } = useApp();
   const live = useRec();
-  const q = useApi<{ recordings: RecordingRow[]; speech: { available: boolean } }>(`/patients/${pid}/recordings`, { keep: true });
+  const q = useApi<{ recordings: RecordingRow[]; speech?: Speech }>(`/patients/${pid}/recordings`, { keep: true });
   const rows = (q.data?.recordings ?? []).filter((r) => !(r.id === live.id && isRecording()));
   const working = rows.some((r) => ["queued", "transcribing", "drafting"].includes(r.status));
   const reload = useRef(q.reload); reload.current = q.reload;
@@ -154,7 +159,7 @@ export function Recordings({ pid, onReview }: { pid: string; onReview: (d: Recor
               <span className={`rec-ico ${r.status === "ready" ? "ai" : r.status === "failed" ? "bad" : ""}`} aria-hidden>{r.status === "ready" ? <Sparkles size={14} /> : <Mic size={14} />}</span>
               <span className="grow">
                 <span style={{ display: "block", fontWeight: 500 }}>{L(`${day(r.created_at)}, ${hm(r.created_at)} · ${mins(r.seconds)}`, `${day(r.created_at)}, ${hm(r.created_at)} · ${mins(r.seconds)}`)}</span>
-                <span className="s">{busy && <span className="spin" aria-hidden />}{statusText(r, !!q.data?.speech.available, L)}
+                <span className="s">{busy && <span className="spin" aria-hidden />}{statusText(r, q.data?.speech, L)}
                   {" · "}{r.note_id ? L("apagada quando a nota for assinada", "deleted when the note is signed") : L(`apagada sozinha a ${day(r.delete_after)}`, `deletes itself on ${day(r.delete_after)}`)}</span>
               </span>
               <span className="rec-acts">

@@ -6,8 +6,8 @@ import { useApp } from "../lib/ctx";
 import { useApi } from "../lib/data";
 
 export interface AiStatus { available: boolean; model: string; url?: string; reason?: "offline" | "no_model" | "not_local" | "error"; models?: string[];
-  /** The speech-to-text program for session recordings (whisper.cpp on the AI PC). */
-  speech?: { available: boolean; url: string; reason?: "not_set" | "not_local" | "offline" };
+  /** Speech-to-text for session recordings: whisper.cpp in the clinic server (or WHISPER_URL's whisper-server). */
+  speech?: { available: boolean; url: string; engine?: "server" | "remote"; reason?: "not_set" | "not_local" | "offline" | "no_model" | "bad_model" };
   /** The assistant's model: its own (Settings › Local AI, 13 Nov 2026) or the main one. */
   assistant?: { model: string; available: boolean; reason?: "offline" | "no_model" | "not_local" | "error"; own: boolean } }
 

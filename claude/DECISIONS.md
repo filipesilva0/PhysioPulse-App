@@ -331,3 +331,8 @@ Owner: "i want this to be an ios app. use the system navigation, native stack, n
 - When Lotus needs the graphics card while sharing: **the clinic comes first** (owner's pick). Lotus chats only with the shared model; making images asks before pausing the clinic's AI.
 - Claude's calls in the approved design: PhysioPulse first, then Lotus; one model for every job (the separate assistant model setting is gone); requests wait in line one at a time.
 - Design: `docs/superpowers/specs/2026-12-05-llamacpp-connection-design.md`.
+
+## 6 Dec 2026 — Whisper runs in the clinic server
+Owner: "whisper is light, so it should just be bundled with the app, not an external tool. make it the best model" and, asked where recordings (made mostly on the iPhone, also on the Mac and Windows PCs) should be transcribed: "on the server". Design approved ("go"): `docs/superpowers/specs/2026-12-06-whisper-on-server-design.md`.
+- whisper.cpp is compiled into the PhysioPulse server (`whisper-rs`), Whisper **large-v3 q5_0**, beam 5, pt-PT prompt, CPU (i5-8500T; estimated about real time, measured speed shown in Settings after the first session). The installer downloads and checks the model; the server itself never goes to the internet.
+- The external whisper-server on the AI PC and the in-app address are gone; `WHISPER_URL` stays as an env-only escape hatch (Claude's call). The installer switches an old `WHISPER_URL` off once.
