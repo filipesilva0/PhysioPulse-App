@@ -111,7 +111,7 @@ function statusText(r: RecordingRow, speech: Speech | undefined, L: (pt: string,
   switch (r.status) {
     case "recording": return L("Gravação interrompida antes de terminar", "Recording stopped before it finished");
     case "queued": return speech?.available ? L("Na fila para a IA local…", "Waiting in line for the local AI…")
-      : speech?.reason === "no_model" ? L("À espera do modelo de voz no servidor (corra o instalador do servidor)", "Waiting for the speech model on the server (run the server installer)")
+      : speech?.reason === "no_model" || speech?.reason === "bad_model" ? L("À espera do modelo de voz no servidor (corra o instalador do servidor)", "Waiting for the speech model on the server (run the server installer)")
         : L("À espera do computador da IA (desligado ou sem resposta)", "Waiting for the AI computer (off or not answering)");
     case "transcribing": return speech?.busy && speech.progress ? L(`A transcrever a conversa… ${speech.progress}%`, `Transcribing the conversation… ${speech.progress}%`) : L("A transcrever a conversa…", "Transcribing the conversation…");
     case "drafting": return L("A escrever o rascunho da nota a partir da conversa…", "Writing the draft note from the conversation…");

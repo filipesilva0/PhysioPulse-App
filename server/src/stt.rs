@@ -20,8 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const DEFAULT_PORT: u16 = 8178;
 pub const DEFAULT_MODEL: &str = "/data/models/ggml-large-v3-q5_0.bin";
-/// A real large-v3 q5_0 file is 1.1 GB; anything under this is a broken download.
-const MIN_MODEL_BYTES: u64 = 100_000_000;
+/// A real large-v3 q5_0 file is 1.1 GB; anything under this is an empty or cut-off file.
+const MIN_MODEL_BYTES: u64 = 500_000;
 
 /// Same words as the Mac's dictation (`src-tauri/src/local_ai.rs`): spelling follows pt-PT.
 const PROMPT_PT: &str = "Consulta de fisioterapia, em português de Portugal. Utente, fisioterapeuta, sessão, joelho, ombro, coluna lombar, cervical, tornozelo, entorse, tendinite, ligamento, alongamentos, exercícios, dor.";
@@ -54,9 +54,18 @@ pub fn engine() -> Engine {
     engine_from(|k| std::env::var(k).ok())
 }
 
-/// Is a local model there? (a file of a believable size)
+/// The model file's identity (size, modified time), to tell a replaced file from the one that failed to load.
+fn file_id(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)))
+}
+/// A model file whisper.cpp couldn't load: recordings wait until the file changes (the installer replaces it).
+static BAD_MODEL: RwLock<Option<(PathBuf, (u64, std::time::SystemTime))>> = RwLock::new(None);
+fn known_bad(path: &Path) -> bool {
+    matches!(&*BAD_MODEL.read().unwrap(), Some((p, id)) if p == path && file_id(path).as_ref() == Some(id))
+}
+/// Is a usable local model there? (a file of a believable size, not one that already failed to load)
 fn model_ok(path: &Path) -> bool {
-    std::fs::metadata(path).map(|m| m.is_file() && m.len() >= MIN_MODEL_BYTES).unwrap_or(false)
+    file_id(path).is_some_and(|(len, _)| len >= MIN_MODEL_BYTES) && !known_bad(path)
 }
 
 // What the screens show while the local engine works (read without waiting on the job).
@@ -105,7 +114,9 @@ pub async fn check(url: &str) -> Value {
 fn local_status(path: &Path) -> Value {
     let mut v = json!({ "available": model_ok(path), "engine": "server", "model": "large-v3", "url": "",
         "busy": BUSY.load(Ordering::Relaxed), "progress": PROGRESS.load(Ordering::Relaxed) });
-    if !model_ok(path) {
+    if known_bad(path) {
+        v["reason"] = json!("bad_model");
+    } else if !model_ok(path) {
         v["reason"] = json!("no_model");
     }
     if let Some((audio_s, took_s)) = *LAST_RUN.read().unwrap() {
@@ -180,7 +191,7 @@ pub async fn transcribe(wav: &Path, lang: &str) -> Result<String, SttError> {
 /// whisper.cpp in this process, on a blocking thread. The model is loaded for this recording and freed after
 /// (about 2 GB of memory only while it works). Tuned for quality (owner): large-v3, beam search 5, pt-PT prompt.
 pub async fn transcribe_local(model: &Path, wav: &Path, lang: &str) -> Result<String, SttError> {
-    if !model.is_file() {
+    if !model_ok(model) {
         return Err(SttError::Offline);
     }
     let bytes = tokio::fs::read(wav).await.map_err(|_| SttError::Failed)?;
@@ -190,7 +201,22 @@ pub async fn transcribe_local(model: &Path, wav: &Path, lang: &str) -> Result<St
     let started = Instant::now();
     BUSY.store(true, Ordering::Relaxed);
     PROGRESS.store(0, Ordering::Relaxed);
-    let res = tokio::task::spawn_blocking(move || run_whisper(&model, &pcm_from_wav(&bytes), en)).await.unwrap_or(Err(SttError::Failed));
+    let path = model.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let pcm = pcm_from_wav(&bytes);
+        drop(bytes);
+        run_whisper(&path, &pcm, en)
+    }).await.unwrap_or(Err(Whisper::Failed));
+    let res = match res {
+        Ok(t) => Ok(t),
+        Err(Whisper::NoLoad) => {
+            if let Some(id) = file_id(&model) {
+                *BAD_MODEL.write().unwrap() = Some((model.clone(), id));
+            }
+            Err(SttError::Offline)
+        }
+        Err(Whisper::Failed) => Err(SttError::Failed),
+    };
     BUSY.store(false, Ordering::Relaxed);
     PROGRESS.store(0, Ordering::Relaxed);
     if res.is_ok() {
@@ -199,19 +225,30 @@ pub async fn transcribe_local(model: &Path, wav: &Path, lang: &str) -> Result<St
     res
 }
 
-fn run_whisper(model: &Path, pcm: &[f32], en: bool) -> Result<String, SttError> {
+enum Whisper {
+    /// The model file couldn't be loaded.
+    NoLoad,
+    Failed,
+}
+
+/// Threads for whisper: all cores but one (Postgres and the API stay responsive during clinic hours); `WHISPER_THREADS` overrides.
+fn threads() -> i32 {
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    std::env::var("WHISPER_THREADS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(cores.saturating_sub(1)).clamp(1, 32) as i32
+}
+
+fn run_whisper(model: &Path, pcm: &[f32], en: bool) -> Result<String, Whisper> {
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     // Silences whisper.cpp and ggml (they would write to stderr): nothing about a session reaches the log.
     whisper_rs::install_logging_hooks();
     if pcm.len() < 16_000 / 4 {
-        return Err(SttError::Failed);
+        return Ok(String::new()); // under a quarter of a second: nothing said
     }
-    let path = model.to_str().ok_or(SttError::Failed)?;
-    let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default()).map_err(|_| SttError::Failed)?;
-    let mut state = ctx.create_state().map_err(|_| SttError::Failed)?;
+    let path = model.to_str().ok_or(Whisper::NoLoad)?;
+    let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default()).map_err(|_| Whisper::NoLoad)?;
+    let mut state = ctx.create_state().map_err(|_| Whisper::Failed)?;
     let mut p = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 });
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 16);
-    p.set_n_threads(threads as i32);
+    p.set_n_threads(threads());
     p.set_language(Some(if en { "en" } else { "pt" }));
     p.set_detect_language(false);
     p.set_translate(false);
@@ -224,7 +261,7 @@ fn run_whisper(model: &Path, pcm: &[f32], en: bool) -> Result<String, SttError> 
     p.set_suppress_nst(true);
     p.set_initial_prompt(if en { PROMPT_EN } else { PROMPT_PT });
     p.set_progress_callback_safe(|pct: i32| PROGRESS.store(pct.clamp(0, 100) as u8, Ordering::Relaxed));
-    state.full(p, pcm).map_err(|_| SttError::Failed)?;
+    state.full(p, pcm).map_err(|_| Whisper::Failed)?;
     let lines = state.as_iter().filter_map(|s| s.to_str_lossy().ok().map(|t| t.to_string()));
     Ok(clean_lines(lines).join("\n"))
 }
@@ -320,7 +357,7 @@ mod tests {
         assert!(matches!(engine_from(|k| (k == "WHISPER_URL").then(|| "api.example.com".into())), Engine::Local(_)));
     }
     #[tokio::test]
-    async fn local_engine_waits_fails_or_runs() {
+    async fn local_engine_waits_or_runs() {
         let dir = std::env::temp_dir().join(format!("pp-stt-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("a.wav");
@@ -329,9 +366,14 @@ mod tests {
         std::fs::write(&wav, b).unwrap();
         // No file at all: offline (the recording waits for the model).
         assert!(matches!(transcribe_local(&dir.join("none.bin"), &wav, "pt").await, Err(SttError::Offline)));
-        // A file that isn't a model: failed, not a crash.
-        std::fs::write(dir.join("bad.bin"), b"not a model").unwrap();
-        assert!(matches!(transcribe_local(&dir.join("bad.bin"), &wav, "pt").await, Err(SttError::Failed)));
+        // A file that isn't a model: recordings wait (not fail one by one), and the status says why, until it changes.
+        let bad = dir.join("bad.bin");
+        std::fs::write(&bad, vec![7u8; 600_000]).unwrap();
+        assert!(matches!(transcribe_local(&bad, &wav, "pt").await, Err(SttError::Offline)));
+        assert_eq!(local_status(&bad)["reason"], "bad_model");
+        assert_eq!(local_status(&bad)["available"], false);
+        std::fs::write(&bad, vec![8u8; 600_001]).unwrap();
+        assert_eq!(local_status(&bad)["available"], true, "a new file is tried again");
         // A real run through whisper.cpp with its own test model (tiny, dummy weights), if this machine has it
         // (`WHISPER_TEST_MODEL=…/whisper.cpp/models/for-tests-ggml-tiny.bin`): it finishes, and the speed is recorded.
         if let Ok(p) = std::env::var("WHISPER_TEST_MODEL") {

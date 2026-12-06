@@ -58,8 +58,8 @@ MODEL_NAME=ggml-large-v3-q5_0.bin
 MODEL_SHA1=e6e2ed78495d403bef4b7cff42ef4aaadcfea8de
 get_model() {   # $1 = the data folder
   local dir="$1/models" f="$1/models/$MODEL_NAME"
-  mkdir -p "$dir"
-  if [ -f "$f" ] && [ "$(sha1sum "$f" | cut -d' ' -f1)" = "$MODEL_SHA1" ]; then echo "Speech model: OK ($MODEL_NAME)."; return 0; fi
+  install -d -m 755 "$dir"   # readable by the server (uid 10001), whatever umask the installer set before
+  if [ -f "$f" ] && [ "$(sha1sum "$f" | cut -d' ' -f1)" = "$MODEL_SHA1" ]; then chmod 644 "$f"; echo "Speech model: OK ($MODEL_NAME)."; return 0; fi
   echo "Downloading the speech model ($MODEL_NAME, 1.1 GB; once)…"
   rm -f "$f.part"
   if curl -fL --retry 3 --progress-bar -o "$f.part" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$MODEL_NAME" \

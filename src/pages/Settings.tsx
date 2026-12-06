@@ -916,7 +916,7 @@ interface AiConf { url: string; model: string; key_set: boolean; key_in_app: boo
 /** Speech-to-text for recorded sessions (server 0.27.0): whisper.cpp in the clinic server ("server"), or an external
  *  whisper-server the server's WHISPER_URL points at ("remote"). */
 interface SpeechCheck { available: boolean; url: string; engine?: "server" | "remote"; model?: string; busy?: boolean; progress?: number;
-  last?: { audio_s: number; took_s: number }; reason?: "not_set" | "not_local" | "offline" | "no_model" }
+  last?: { audio_s: number; took_s: number }; reason?: "not_set" | "not_local" | "offline" | "no_model" | "bad_model" }
 
 const bare = (u?: string | null) => (u ?? "").replace(/^http:\/\//, "");
 
@@ -992,6 +992,7 @@ const mins = (s: number) => Math.max(1, Math.round(s / 60));
 
 function speechLine(c: SpeechCheck, L: (pt: string, en: string) => string) {
   if (c.engine === "server") {
+    if (c.reason === "bad_model") return L("O modelo de voz não abre (ficheiro danificado): corra o instalador do servidor. As gravações esperam na fila.", "The speech model won’t open (damaged file): run the server installer. Recordings wait in line.");
     if (!c.available) return L("Falta o modelo de voz: corra o instalador do servidor. As gravações esperam na fila.", "The speech model is missing: run the server installer. Recordings wait in line.");
     if (c.busy) return L(`A transcrever uma sessão… ${c.progress ?? 0}%`, `Transcribing a session… ${c.progress ?? 0}%`);
     const last = c.last && c.last.audio_s > 0 ? L(` · última: ${mins(c.last.audio_s)} min em ${mins(c.last.took_s)} min`, ` · last: ${mins(c.last.audio_s)} min in ${mins(c.last.took_s)} min`) : "";

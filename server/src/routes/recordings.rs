@@ -354,6 +354,11 @@ async fn run_next(s: &AppState) -> bool {
         "SELECT id, lang, attempts FROM recordings WHERE status = 'queued' AND deleted_at IS NULL ORDER BY finished_at, created_at LIMIT 1")
         .fetch_optional(&s.pool).await.ok().flatten();
     let Some((id, lang, attempts)) = next else { return false };
+    // Tried three times already, and the server stopped mid-way each time (a crash or out of memory while
+    // transcribing): don't try again on every start, or the server would keep going down.
+    if attempts >= 3 {
+        return fail(s, id, "stt_failed").await;
+    }
     let folder = dir(s, id);
     let has_text = tokio::fs::metadata(folder.join("transcript.txt")).await.is_ok();
     // Nothing to do until the program it needs answers (the AI PC may be asleep): it stays queued.
