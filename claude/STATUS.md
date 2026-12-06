@@ -1,3 +1,7 @@
+## 2026-12-06 — Local AI settings in Foco rows (app 0.22.1)
+Owner: "that ui looks ai made, integrate it better". Settings › Local AI is now grouped rows like Conta/Geral: Computador da IA (status line with a dot, Verificar, Alterar…), Chave, Transcrição das sessões (Alterar…); address/model/key and the whisper address are edited in sheets with Testar ligação at the leading edge. `Row` takes a ReactNode description. Proof: `tsc` clean, `build:preview`, screenshots light/dark (status, sheet after a test, after saving).
+Next: Whisper inside the desktop app for session recordings (owner, 6 Dec: "bundle whisper in the app, not the server"), replacing the external whisper-server.
+
 ## 2026-12-05 — Clinic AI over llama.cpp (app 0.22.0, server 0.26.0)
 The owner stopped using Ollama and wants the clinic AI to use llama.cpp from Lotus (DECISIONS 5 Dec). PhysioPulse side done; the Lotus "Share with my network" setting is next (its own plan, in the Lotus repo).
 - Server (`ai.rs`): `/v1/chat/completions` (streamed SSE, tool calls joined by index, JSON schema answers, pictures as data URLs, thinking off) and `/v1/models` + `/props`; optional bearer key sealed in `clinic.ai_key` (migration 0025); `AI_URL` / `AI_MODEL` / `AI_API_KEY` (OLLAMA_* as fallbacks); default port 8081; new errors `ai_bad_key`, `ai_busy`, `ai_too_long`; one shared `ai::app_error`. The assistant-model setting is gone. Compose has no `ollama` service any more.

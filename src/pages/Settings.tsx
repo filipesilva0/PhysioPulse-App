@@ -75,8 +75,8 @@ export default function Settings() {
   );
 }
 
-function Row({ icon, title, desc, children }: { icon?: JSX.Element; title: string; desc?: string; children?: ReactNode }) {
-  return <div className="setrow">{icon}<div className="grow"><div>{title}</div>{desc && <div className="d">{desc}</div>}</div>{children}</div>;
+function Row({ icon, title, desc, children, live }: { icon?: JSX.Element; title: string; desc?: ReactNode; children?: ReactNode; live?: boolean }) {
+  return <div className="setrow">{icon}<div className="grow"><div>{title}</div>{desc && <div className="d" role={live ? "status" : undefined} aria-live={live ? "polite" : undefined}>{desc}</div>}</div>{children}</div>;
 }
 const roleName = (r: string, L: (pt: string, en: string) => string) => r === "owner" ? L("Proprietário", "Owner") : r === "therapist" ? L("Fisioterapeuta", "Therapist") : L("Receção", "Reception");
 const roleColor = (r: string) => r === "owner" ? "var(--t1)" : r === "therapist" ? "var(--t2)" : "var(--t3)";
@@ -915,141 +915,138 @@ interface AiConf { url: string; model: string; key_set: boolean; key_in_app: boo
 
 interface SpeechCheck { available: boolean; url: string; reason?: "not_set" | "not_local" | "offline" }
 
-/** Settings › Local AI › Speech to text: the whisper.cpp server on the AI PC that turns session recordings into text. */
-function Speech({ conf, onSaved }: { conf: AiConf; onSaved: () => void }) {
+const bare = (u?: string | null) => (u ?? "").replace(/^http:\/\//, "");
+
+/** A status as Mac settings show it: a small coloured dot and a few words. */
+function Dot({ ok, children }: { ok: boolean; children: ReactNode }) {
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><i aria-hidden style={{ width: 7, height: 7, borderRadius: 4, flex: "none", background: ok ? "var(--teal)" : "var(--warn, #C97A00)" }} />{children}</span>;
+}
+
+/** One line for an AI check: what's connected, or what's wrong in a few words. */
+function aiLine(c: AiCheck, L: (pt: string, en: string) => string) {
+  const at = bare(c.url);
+  const name = c.model || c.models[0] || "";
+  return c.available ? (name ? L(`${name} em ${at}`, `${name} at ${at}`) : at)
+    : c.reason === "offline" ? (c.url ? L(`Sem resposta em ${at}`, `No answer at ${at}`) : L("Ainda não configurado", "Not set up yet"))
+    : c.reason === "bad_key" ? L(`${at} recusou a chave`, `${at} refused the key`)
+    : c.reason === "busy" ? L(`${at} está ocupado (a carregar o modelo ou a fazer imagens)`, `${at} is busy (loading the model or making images)`)
+    : c.reason === "no_model" ? L(`${at} não tem ${c.model}`, `${at} doesn’t have ${c.model}`)
+    : c.reason === "not_local" ? L("Esse endereço não é da rede da clínica", "That address isn’t on the clinic network")
+    : L(`${at} respondeu com um erro`, `${at} answered with an error`);
+}
+
+/** Settings › Local AI › Computador da IA…: address, model and key, tried before saving (5 Dec 2026). The key is
+ *  never shown again: an empty field keeps the saved one. */
+function AiServerSheet({ conf, first, onSaved }: { conf: AiConf; first: AiCheck | null; onSaved: () => void }) {
   const { L, toast } = useApp();
-  const [url, setUrl] = useState(conf.speech_url_in_app ? conf.speech_url ?? "" : "");
-  const [check, setCheck] = useState<SpeechCheck | null>(null);
-  const [busy, setBusy] = useState<"" | "test" | "save">("");
+  const [url, setUrl] = useState(conf.url_in_app ? bare(conf.url) : "");
+  const [model, setModel] = useState(conf.model_in_app ? conf.model : "");
+  const [key, setKey] = useState("");
+  const [dropKey, setDropKey] = useState(false);
+  const [check, setCheck] = useState<AiCheck | null>(null);
+  const [testing, setTesting] = useState(false);
   const [err, setErr] = useState("");
-  useEffect(() => { api<{ speech?: SpeechCheck }>("GET", "/ai/status").then((r) => setCheck(r.speech ?? null)).catch(() => setCheck(null)); }, []);
-  const changed = url.trim() !== (conf.speech_url_in_app ? conf.speech_url ?? "" : "");
-  const run = async (kind: "test" | "save") => {
-    setBusy(kind); setErr("");
-    try {
-      if (kind === "test") setCheck(await api<SpeechCheck>("POST", "/ai/speech/test", { url: url.trim() }));
-      else { const r = await api<{ speech: SpeechCheck }>("PUT", "/ai/settings", { speech_url: url.trim() }); setCheck(r.speech); toast(L("Endereço da transcrição guardado", "Speech-to-text address saved")); onSaved(); }
-    } catch (e) { setCheck(null); setErr(isErr(e) ? e.message : String(e)); }
-    finally { setBusy(""); }
+  const body = () => { const b: Record<string, string> = { url: url.trim(), model }; if (key.trim()) b.key = key.trim(); else if (dropKey) b.key = ""; return b; };
+  const test = async () => {
+    setTesting(true); setErr("");
+    try { setCheck(await api<AiCheck>("POST", "/ai/test", body())); } catch (e) { setCheck(null); setErr(isErr(e) ? e.message : String(e)); } finally { setTesting(false); }
   };
-  const server = (conf.server_speech_url ?? "").replace(/^http:\/\//, "");
-  const text = (c: SpeechCheck) => c.available ? L(`Ligada — whisper em ${c.url.replace(/^http:\/\//, "")}`, `Connected — whisper at ${c.url.replace(/^http:\/\//, "")}`)
-    : c.reason === "not_set" ? L("Ainda sem endereço. As gravações esperam na fila até haver um.", "No address yet. Recordings wait in line until there is one.")
-      : c.reason === "not_local" ? L("Esse endereço não é de um computador da clínica.", "That address isn’t a computer in the clinic.")
-        : L(`Sem resposta em ${c.url.replace(/^http:\/\//, "")}. Verifique se o computador da IA está ligado e se o whisper-server está a correr. As gravações esperam na fila.`, `No answer at ${c.url.replace(/^http:\/\//, "")}. Check the AI computer is on and whisper-server is running. Recordings wait in line.`);
+  const models = [...new Set([...(check?.models ?? first?.models ?? []), ...(model ? [model] : [])])];
+  const warn = check?.available ? [
+    check.vision === false && L("Este modelo não lê imagens, por isso a leitura de talões não funciona.", "This model can’t read pictures, so reading receipts won’t work."),
+    check.tools === false && L("Este modelo não usa ferramentas, por isso o assistente responde em modo simples.", "This model can’t use tools, so the assistant answers in simple mode."),
+  ].filter(Boolean) as string[] : [];
   return (
-    <>
-      <div className="group-title">{L("Transcrição das sessões gravadas", "Speech to text for recorded sessions")}</div>
-      <div className="group pad">
-        <Field label={L("Endereço do whisper-server", "whisper-server address")}>
-          <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={server || "192.168.1.66"} spellCheck={false} autoComplete="off" inputMode="url" />
-        </Field>
-        <p className="small muted" style={{ margin: "-4px 0 12px" }}>
-          {L("Ex.: 192.168.1.66 (a porta 8178 é acrescentada). O programa corre no computador da IA. Deixe vazio para usar o do servidor", "E.g. 192.168.1.66 (port 8178 is added). The program runs on the AI computer. Leave empty to use the server’s")}{server ? ` (${server})` : ""}.
-        </p>
-        {check && <p className="small" role="status" style={{ marginBottom: 12, display: "flex", gap: 6, alignItems: "flex-start" }}>
-          <Badge tone={check.available ? "ok" : "warn"}>{check.available ? L("Ligada", "Connected") : L("Sem ligação", "Not connected")}</Badge><span>{text(check)}</span></p>}
-        {err && <p className="err" role="alert" style={{ marginBottom: 12 }}>{err}</p>}
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <button className="btn" disabled={!!busy} aria-busy={busy === "test"} onClick={() => run("test")}><Plug />{busy === "test" ? L("A testar…", "Testing…") : L("Testar ligação", "Test Connection")}</button>
-          <button className="btn pri" disabled={!!busy || !changed} aria-busy={busy === "save"} onClick={() => run("save")}>{L("Guardar", "Save")}</button>
-        </div>
-      </div>
-    </>
+    <Sheet title={L("Computador da IA", "AI Computer")}
+      sub={L("O servidor de IA da clínica: o Lotus (Partilhar com a rede), o llama.cpp ou outro compatível com OpenAI.", "The clinic’s AI server: Lotus (Share with My Network), llama.cpp or another OpenAI-compatible one.")}
+      action={L("Guardar", "Save")}
+      lead={<button className="btn" disabled={testing} aria-busy={testing} onClick={test}>{testing ? L("A testar…", "Testing…") : L("Testar ligação", "Test Connection")}</button>}
+      onAction={async () => { const r = await api<AiCheck>("PUT", "/ai/settings", body()); toast(r.available ? L("Computador da IA ligado", "AI computer connected") : L("Guardado, mas sem ligação", "Saved, but not connected")); onSaved(); }}>
+      <Field label={L("Endereço", "Address")}>
+        <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={bare(conf.server_url) || "192.168.1.66:8081"} spellCheck={false} autoComplete="off" inputMode="url" autoFocus />
+      </Field>
+      <Field label={L("Modelo", "Model")}>
+        <select className="input" value={model} onChange={(e) => setModel(e.target.value)}>
+          <option value="">{conf.server_model ? L(`O do servidor (${conf.server_model})`, `The Server’s (${conf.server_model})`) : L("O que estiver carregado", "Whatever Is Loaded")}</option>
+          {models.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+      </Field>
+      <Field label={L("Chave", "Key")}>
+        <input className="input" type="password" value={key} onChange={(e) => { setKey(e.target.value); setDropKey(false); }} disabled={dropKey}
+          placeholder={conf.key_in_app && !dropKey ? L("Definida — escreva outra para a trocar", "Set — type another to replace it") : L("Só se o servidor pedir", "Only if the server asks for one")} spellCheck={false} autoComplete="off" />
+      </Field>
+      {conf.key_in_app && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", margin: "-4px 0 10px" }}>
+        <input type="checkbox" checked={dropKey} onChange={(e) => { setDropKey(e.target.checked); setKey(""); }} />{L("Remover a chave", "Remove the key")}</label>}
+      <p className="small muted" style={{ margin: "0 0 10px" }}>{L("Sem porta, usa a 8081. Só endereços da rede da clínica; deixe vazio para usar o do servidor.", "Without a port, 8081 is used. Clinic-network addresses only; leave empty to use the server’s.")}</p>
+      {check && <p className="small" role="status" style={{ margin: "0 0 4px" }}><Dot ok={check.available}>{check.available ? L(`Ligado: ${aiLine(check, L)}`, `Connected: ${aiLine(check, L)}`) : aiLine(check, L)}</Dot></p>}
+      {warn.map((w) => <p key={w} className="small muted" role="status" style={{ margin: "0 0 4px 13px" }}>{w}</p>)}
+      {err && <p className="err" role="alert">{err}</p>}
+    </Sheet>
   );
 }
 
-/** Settings › Local AI: the AI server on a clinic computer (5 Dec 2026: llama.cpp, e.g. shared by Lotus, or any
- *  OpenAI-compatible server), its model and its key. Owner only (the server checks). Try it before saving; empty
- *  fields go back to the server's own settings. The key is never shown again once saved. */
-function AI() {
+/** Settings › Local AI › Transcrição…: the whisper-server address for recorded sessions. */
+function SpeechSheet({ conf, onSaved }: { conf: AiConf; onSaved: () => void }) {
   const { L, toast } = useApp();
+  const [url, setUrl] = useState(conf.speech_url_in_app ? bare(conf.speech_url) : "");
+  const [check, setCheck] = useState<SpeechCheck | null>(null);
+  const [testing, setTesting] = useState(false);
+  const test = async () => { setTesting(true); try { setCheck(await api<SpeechCheck>("POST", "/ai/speech/test", { url: url.trim() })); } finally { setTesting(false); } };
+  return (
+    <Sheet title={L("Transcrição", "Transcription")} sub={L("O whisper-server que transcreve as sessões gravadas.", "The whisper-server that transcribes recorded sessions.")}
+      action={L("Guardar", "Save")}
+      lead={<button className="btn" disabled={testing} aria-busy={testing} onClick={test}>{testing ? L("A testar…", "Testing…") : L("Testar ligação", "Test Connection")}</button>}
+      onAction={async () => { await api("PUT", "/ai/settings", { speech_url: url.trim() }); toast(L("Endereço da transcrição guardado", "Transcription address saved")); onSaved(); }}>
+      <Field label={L("Endereço", "Address")}>
+        <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={bare(conf.server_speech_url) || "192.168.1.66"} spellCheck={false} autoComplete="off" inputMode="url" autoFocus />
+      </Field>
+      <p className="small muted" style={{ margin: "0 0 10px" }}>{L("Sem porta, usa a 8178. Deixe vazio para usar o do servidor.", "Without a port, 8178 is used. Leave empty to use the server’s.")}</p>
+      {check && <p className="small" role="status"><Dot ok={check.available}>{speechLine(check, L)}</Dot></p>}
+    </Sheet>
+  );
+}
+
+function speechLine(c: SpeechCheck, L: (pt: string, en: string) => string) {
+  const at = bare(c.url);
+  return c.available ? L(`Ligado: whisper em ${at}`, `Connected: whisper at ${at}`)
+    : c.reason === "not_set" ? L("Ainda não configurado; as gravações esperam na fila", "Not set up yet; recordings wait in line")
+    : c.reason === "not_local" ? L("Esse endereço não é da rede da clínica", "That address isn’t on the clinic network")
+    : L(`Sem resposta em ${at}; as gravações esperam na fila`, `No answer at ${at}; recordings wait in line`);
+}
+
+/** Settings › Local AI: where the clinic's AI runs (5 Dec 2026: an OpenAI-compatible server such as Lotus's shared
+ *  llama.cpp) and where recordings are transcribed. Grouped rows like the rest of Settings; changes in sheets.
+ *  Owner only (the server checks). */
+function AI() {
+  const { L, openSheet } = useApp();
   const conf = useApi<AiConf>("/ai/settings");
-  const [url, setUrl] = useState("");
-  const [model, setModel] = useState("");
-  // The key: null = keep the saved one; a string = what's being typed ("" = none / remove it).
-  const [key, setKey] = useState<string | null>(null);
-  const [check, setCheck] = useState<AiCheck | null>(null);
-  const [busy, setBusy] = useState<"" | "test" | "save">("");
-  const [err, setErr] = useState("");
-  // Fill the fields when the settings first load and after saving — not on every refresh (a test also
-  // counts as a change, and would wipe what's being typed).
-  const fill = useRef(true);
-  useEffect(() => {
-    if (!conf.data || !fill.current) return;
-    fill.current = false;
-    setUrl(conf.data.url_in_app ? conf.data.url.replace(/^http:\/\//, "") : ""); setModel(conf.data.model_in_app ? conf.data.model : ""); setKey(null);
-    api<AiCheck>("GET", "/ai/status").then(setCheck).catch(() => setCheck(null));
-  }, [conf.data]);
+  const [st, setSt] = useState<(AiCheck & { speech?: SpeechCheck }) | null>(null);
+  const [testing, setTesting] = useState(false);
+  const refresh = () => api<AiCheck & { speech?: SpeechCheck }>("GET", "/ai/status").then(setSt).catch(() => setSt(null));
+  useEffect(() => { refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const saved = () => { conf.reload(); refresh(); };
   const d = conf.data;
-  const changed = !!d && (url.trim().replace(/^http:\/\//, "") !== (d.url_in_app ? d.url.replace(/^http:\/\//, "") : "") || model.trim() !== (d.model_in_app ? d.model : "") || key !== null);
-  const run = async (kind: "test" | "save") => {
-    setBusy(kind); setErr("");
-    try {
-      const body: Record<string, string> = { url: url.trim(), model: model.trim() };
-      if (key !== null) body.key = key.trim();
-      const r = await api<AiCheck>(kind === "test" ? "POST" : "PUT", kind === "test" ? "/ai/test" : "/ai/settings", body);
-      setCheck(r);
-      if (kind === "save") { toast(L("Definições da IA guardadas", "AI settings saved")); fill.current = true; conf.reload(); }
-    } catch (e) { setCheck(null); setErr(isErr(e) ? e.message : String(e)); }
-    finally { setBusy(""); }
-  };
-  const where = (c: AiCheck) => c.url.replace(/^http:\/\//, "");
-  const shown = (c: AiCheck) => c.model || c.models[0] || L("o modelo carregado", "the loaded model");
-  const statusText = (c: AiCheck) => c.available ? L(`Ligada — ${shown(c)} em ${where(c)}`, `Connected — ${shown(c)} at ${where(c)}`)
-    : c.reason === "offline" ? (c.url ? L(`Sem resposta em ${where(c)}. Verifique se o computador está ligado, se o servidor de IA está a correr (no Lotus: Partilhar com a rede) e se a firewall deixa passar a porta.`, `No answer at ${where(c)}. Check the computer is on, the AI server is running (in Lotus: Share with My Network) and the firewall allows the port.`)
-      : L("Ainda não há endereço. Escreva acima o do computador da IA.", "No address yet. Type the AI computer’s above."))
-    : c.reason === "bad_key" ? L("O computador da IA recusou a chave. Copie-a de novo (no Lotus: Partilhar com a rede).", "The AI computer refused the key. Copy it again (in Lotus: Share with My Network).")
-    : c.reason === "busy" ? L("O computador da IA está ocupado (a carregar o modelo, ou o Lotus está a fazer imagens). Tente daqui a pouco.", "The AI computer is busy (loading the model, or Lotus is making images). Try again in a moment.")
-    : c.reason === "no_model" ? L(`O computador da IA não tem o modelo ${c.model}.${c.models.length ? " Escolha o que ele tem." : ""}`, `The AI computer doesn’t have ${c.model}.${c.models.length ? " Pick the one it has." : ""}`)
-    : c.reason === "not_local" ? L("Esse endereço não é de um computador da clínica.", "That address isn’t a computer in the clinic.")
-    : L("O servidor de IA respondeu com um erro.", "The AI server answered with an error.");
-  const models = [...new Set([...(check?.models ?? []), ...(model ? [model] : [])])];
   return (
     <>
-      <p className="sub" style={{ marginBottom: 14 }}>{L("A IA corre num computador da clínica: llama.cpp, Lotus, Ollama ou outro servidor compatível com OpenAI (e o whisper para a transcrição). Nada sai da clínica. O proprietário usa-a sempre; os fisioterapeutas só se lhes ligar a IA em Equipa. Propõe sempre antes de alterar.", "The AI runs on a computer in the clinic: llama.cpp, Lotus, Ollama or another OpenAI-compatible server (and whisper for transcription). Nothing leaves the clinic. The owner always has it; therapists only if you turn their AI on in Team. It always proposes before changing anything.")}</p>
-      {conf.error ? <p className="err" role="alert">{conf.error}</p> : !d ? <div className="skel" style={{ height: 160 }} /> : (
-        <div className="group pad">
-          <div className="grid2">
-            <Field label={L("Endereço", "Address")}>
-              <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={d.server_url ? d.server_url.replace(/^http:\/\//, "") : "192.168.1.66:8081"} spellCheck={false} autoComplete="off" inputMode="url" />
-            </Field>
-            <Field label={L("Modelo", "Model")}>
-              <select className="input" value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value="">{d.server_model ? L(`O do servidor (${d.server_model})`, `The Server’s (${d.server_model})`) : L("O que estiver carregado", "Whatever Is Loaded")}</option>
-                {models.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-            </Field>
+      <p className="sub" style={{ marginBottom: 14 }}>{L("A IA corre num computador da clínica e nada sai da clínica. Os fisioterapeutas só a usam se lhes ligar a IA em Equipa.", "The AI runs on a computer in the clinic, and nothing leaves the clinic. Therapists only use it if you turn their AI on in Team.")}</p>
+      {conf.error ? <p className="err" role="alert">{conf.error}</p> : !d ? <div className="skel" style={{ height: 120 }} /> : (
+        <>
+          <div className="group">
+            <Row icon={<Cpu />} title={L("Computador da IA", "AI computer")} live
+              desc={st ? <Dot ok={st.available}>{aiLine(st, L)}</Dot> : L("A verificar…", "Checking…")}>
+              <button className="btn sm" disabled={testing} aria-busy={testing} onClick={async () => { setTesting(true); await refresh(); setTesting(false); }}>{testing ? L("A verificar…", "Checking…") : L("Verificar", "Check")}</button>
+              <button className="btn sm" onClick={() => openSheet(<AiServerSheet conf={d} first={st} onSaved={saved} />)}>{L("Alterar…", "Change…")}</button>
+            </Row>
+            <Row icon={<KeyRound />} title={L("Chave", "Key")} desc={d.key_in_app ? L("Definida nesta app", "Set in the app") : d.server_key_set ? L("Definida no servidor", "Set on the server") : L("Nenhuma", "None")} />
           </div>
-          <Field label={L("Chave", "Key")}>
-            {key === null && d.key_set ? (
-              <div style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 30 }}>
-                <span className="small" style={{ flex: 1 }}>{d.key_in_app ? L("Definida", "Set") : L("Definida no servidor", "Set on the server")}</span>
-                <button className="btn sm" onClick={() => setKey("")}>{d.key_in_app ? L("Alterar", "Change") : L("Substituir", "Replace")}</button>
-              </div>
-            ) : (
-              <input className="input" type="password" value={key ?? ""} onChange={(e) => setKey(e.target.value)} placeholder={d.key_set ? L("Vazio = sem chave", "Empty = no key") : L("Se o servidor pedir uma", "If the server asks for one")} spellCheck={false} autoComplete="off" />
-            )}
-          </Field>
-          <p className="small muted" style={{ margin: "-4px 0 12px" }}>
-            {L("Ex.: 192.168.1.66 (a porta 8081 é acrescentada). Só endereços da rede da clínica. No Lotus, ligue Partilhar com a rede e copie a chave. Um só modelo faz tudo: para ler talões precisa do ficheiro de visão, e o assistente precisa de ferramentas.",
-              "E.g. 192.168.1.66 (port 8081 is added). Only clinic-network addresses. In Lotus, turn on Share with My Network and copy the key. One model does every job: reading receipts needs its vision file, and the assistant needs tools.")}
-            {d.server_url ? L(` Deixe vazio para usar o do servidor (${d.server_url.replace(/^http:\/\//, "")}).`, ` Leave empty to use the server’s (${d.server_url.replace(/^http:\/\//, "")}).`) : ""}
-          </p>
-          {check && <p className="small" role="status" style={{ marginBottom: 8, display: "flex", gap: 6, alignItems: "flex-start" }}>
-            <Badge tone={check.available ? "ok" : "warn"}>{check.available ? L("Ligada", "Connected") : L("Sem ligação", "Not connected")}</Badge><span>{statusText(check)}</span></p>}
-          {check?.available && check.vision === false && <p className="small" role="status" style={{ marginBottom: 8, display: "flex", gap: 6, alignItems: "flex-start" }}>
-            <Badge tone="warn">{L("Imagens", "Pictures")}</Badge><span>{L("Este modelo não lê imagens: a leitura de talões não vai funcionar.", "This model can’t read pictures: reading receipts won’t work.")}</span></p>}
-          {check?.available && check.tools === false && <p className="small" role="status" style={{ marginBottom: 8, display: "flex", gap: 6, alignItems: "flex-start" }}>
-            <Badge tone="warn">{L("Ferramentas", "Tools")}</Badge><span>{L("Este modelo não usa ferramentas: o assistente vai responder em modo simples.", "This model can’t use tools: the assistant will answer in simple mode.")}</span></p>}
-          {err && <p className="err" role="alert" style={{ marginBottom: 12 }}>{err}</p>}
-          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
-            <button className="btn" disabled={!!busy} aria-busy={busy === "test"} onClick={() => run("test")}><Plug />{busy === "test" ? L("A testar…", "Testing…") : L("Testar ligação", "Test Connection")}</button>
-            <button className="btn pri" disabled={!!busy || !changed} aria-busy={busy === "save"} onClick={() => run("save")}>{L("Guardar", "Save")}</button>
+          <div className="group">
+            <Row icon={<Server />} title={L("Transcrição das sessões", "Session transcription")} live
+              desc={st?.speech ? <Dot ok={st.speech.available}>{speechLine(st.speech, L)}</Dot> : undefined}>
+              <button className="btn sm" onClick={() => openSheet(<SpeechSheet conf={d} onSaved={saved} />)}>{L("Alterar…", "Change…")}</button>
+            </Row>
           </div>
-        </div>
+        </>
       )}
-      {conf.data && <Speech conf={conf.data} onSaved={conf.reload} />}
       <div className="group-title">{L("Onde se usa", "Where it’s used")}</div>
       <div className="group">
         {([
