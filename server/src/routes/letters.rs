@@ -88,24 +88,12 @@ async fn facts(s: &AppState, pid: Uuid, from: Option<&str>, to: Option<&str>) ->
 }
 
 fn region(k: &str, en: bool) -> String {
-    let (pt, e) = match k {
-        "cervical" => ("coluna cervical", "cervical spine"), "thoracic" => ("coluna dorsal", "thoracic spine"),
-        "lumbar" => ("coluna lombar", "lumbar spine"), "shoulder_r" => ("ombro direito", "right shoulder"),
-        "shoulder_l" => ("ombro esquerdo", "left shoulder"), "elbow_r" => ("cotovelo direito", "right elbow"),
-        "elbow_l" => ("cotovelo esquerdo", "left elbow"), "wrist_hand" => ("punho e mão", "wrist and hand"),
-        "hip" => ("anca", "hip"), "knee_r" => ("joelho direito", "right knee"), "knee_l" => ("joelho esquerdo", "left knee"),
-        "ankle_foot" => ("tornozelo e pé", "ankle and foot"), o => (o, o),
-    };
-    (if en { e } else { pt }).to_string()
+    let r = crate::anamnesis::region(k, en);
+    // Lower case inside a sentence ("dor — coluna cervical").
+    let mut c = r.chars();
+    c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
 }
-fn symptom(k: &str, en: bool) -> String {
-    let (pt, e) = match k {
-        "pain" => ("dor", "pain"), "stiffness" => ("rigidez", "stiffness"), "weakness" => ("fraqueza", "weakness"),
-        "tingling" => ("formigueiro", "tingling"), "numbness" => ("dormência", "numbness"), "swelling" => ("edema", "swelling"),
-        "instability" => ("instabilidade", "instability"), "cramps" => ("cãibras", "cramps"), o => (o, o),
-    };
-    (if en { e } else { pt }).to_string()
-}
+fn symptom(k: &str, en: bool) -> String { crate::anamnesis::symptom(k, en).to_lowercase() }
 fn test_name(k: &str, en: bool) -> String {
     match k {
         "nprs" => if en { "Pain (NPRS, 0–10)".into() } else { "Dor (END, 0–10)".into() },

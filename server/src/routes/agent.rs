@@ -508,20 +508,8 @@ async fn file_text(x: &Ctx<'_>, p: &agenda::Patient, v: &Value, notes: usize) ->
     }
     if let Some(an) = v.get("anamnesis").filter(|a| a.is_object()) {
         out.push_str(&format!("\nAnamnesis (updated {} by {}):", st(an, "updated_at").get(..10).unwrap_or(""), or_dash(&st(an, "updated_by_name"))));
-        for (k, l) in [("main_complaint", "main complaint"), ("history", "history"), ("medication", "medication"), ("medical_history", "medical history"), ("goals", "goals")] {
-            let val = st(an, k);
-            if !val.is_empty() {
-                out.push_str(&format!("\n- {l}: {}", cut(&val, 800)));
-            }
-        }
-        for r in an["regions"].as_array().cloned().unwrap_or_default() {
-            let sym: Vec<String> = r["symptoms"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
-            out.push_str(&format!("\n- region {}{}: {}{}", st(&r, "region"), if st(&r, "side").is_empty() { String::new() } else { format!(" ({})", st(&r, "side")) },
-                sym.join(", "), if st(&r, "notes").is_empty() { String::new() } else { format!(" — {}", cut(&st(&r, "notes"), 300)) }));
-        }
-        let flags: Vec<String> = an["red_flags"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
-        if !flags.is_empty() {
-            out.push_str(&format!("\n- red flags: {}", flags.join(", ")));
+        for (label, val) in crate::anamnesis::lines(an, true) {
+            out.push_str(&format!("\n- {label}: {}", cut(&val, 800)));
         }
     } else if v.get("notes").is_some() {
         out.push_str("\nAnamnesis: not filled in yet.");
