@@ -998,6 +998,10 @@ pub async fn ask(s: &AppState, a: &Auth, headers: &HeaderMap, r: AskReq) -> ApiR
 #[derive(serde::Deserialize)]
 pub struct BriefReq { lang: Option<String>, #[serde(default)] warm: bool }
 
+impl BriefReq {
+    pub fn lang(self) -> Option<String> { self.lang }
+}
+
 /// The brief and the tools for this person, for the model on their computer.
 pub async fn device_brief(s: &AppState, a: &Auth, headers: &HeaderMap, r: BriefReq) -> ApiResult<Json<Value>> {
     let en = r.lang.as_deref() == Some("en");
@@ -1039,6 +1043,79 @@ pub async fn device_tool(s: &AppState, a: &Auth, headers: &HeaderMap, r: ToolReq
         }
         Out::Done(Json(v)) => json!({ "kind": "done", "reply": v }),
     }))
+}
+
+// ───────── the "up next" summary (8 Dec 2026) ─────────
+//
+// Owner: the up-next card on Hoje should show "a quick ai summary of who the person is and what she has … it doesnt
+// have to be generated all the time". The app's model writes it after a note is signed (or when the card has none
+// yet) from the file text below, and saves it; Hoje then only reads the saved text. Clinical roles only.
+
+/// The file as the model reads it (the same text as the assistant's open_patient), to write the summary from.
+/// Opening it is a read of the file: `patient.viewed` in the access log.
+pub async fn summary_source(s: &AppState, a: &Auth, headers: &HeaderMap, pid: Uuid, lang: Option<String>) -> ApiResult<Json<Value>> {
+    clinical(a).then_some(()).ok_or(AppError::Forbidden)?;
+    a.require_ai()?;
+    let p: Option<(Uuid, String, i32, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, name, number, phone, therapist_id FROM patients WHERE id = $1 AND deleted_at IS NULL AND anonymised_at IS NULL")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let Some((id, name, number, phone, therapist_id)) = p else { return Err(AppError::NotFound) };
+    let p = agenda::Patient { id, name, number, phone: phone.unwrap_or_default(), therapist_id };
+    let en = lang.as_deref() == Some("en");
+    let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
+    let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
+    let (status, v) = call(s, &x.c, "GET", &format!("/patients/{pid}"), None).await;
+    if !ok(status) {
+        return Ok(Json(json!({ "error": st(&v, "message") })));
+    }
+    let note: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM notes WHERE patient_id = $1 AND signed_at IS NOT NULL ORDER BY signed_at DESC LIMIT 1")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    Ok(Json(json!({ "text": file_text(&x, &p, &v, 5).await?, "note_id": note.map(|n| n.0), "today": iso(today) })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SummaryReq { text: String, note_id: Option<Uuid> }
+
+/// Saves the summary the app's model wrote.
+pub async fn summary_save(s: &AppState, a: &Auth, pid: Uuid, r: SummaryReq) -> ApiResult<Json<Value>> {
+    clinical(a).then_some(()).ok_or(AppError::Forbidden)?;
+    a.require_ai()?;
+    let text = cut(&crate::style::tidy(&r.text).replace('\n', " "), 600);
+    if text.is_empty() {
+        return Err(AppError::BadRequest("Write the summary first."));
+    }
+    let live: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM patients WHERE id = $1 AND deleted_at IS NULL AND anonymised_at IS NULL").bind(pid).fetch_optional(&s.pool).await?;
+    if live.is_none() {
+        return Err(AppError::NotFound);
+    }
+    sqlx::query("INSERT INTO patient_summaries (patient_id, text, note_id, updated_by) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (patient_id) DO UPDATE SET text = $2, note_id = $3, updated_by = $4, updated_at = now()")
+        .bind(pid).bind(&text).bind(r.note_id).bind(a.staff.id).execute(&s.pool).await?;
+    auth::log(&s.pool, Some(a.staff.id), "patient.summary_saved", Some(("patient", pid.to_string())), &a.device, "").await;
+    Ok(Json(json!({ "text": text })))
+}
+
+/// The saved summary, for the up-next card. `stale`: a note was signed after it (the app writes a new one).
+/// Clinical roles only; a read of clinical information, so it's logged (once an hour per person and patient: Hoje
+/// reloads often).
+pub async fn summary_get(s: &AppState, a: &Auth, pid: Uuid) -> ApiResult<Json<Value>> {
+    clinical(a).then_some(()).ok_or(AppError::Forbidden)?;
+    let row: Option<(String, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT ps.text, ps.note_id, to_char(ps.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM patient_summaries ps
+           JOIN patients p ON p.id = ps.patient_id AND p.deleted_at IS NULL AND p.anonymised_at IS NULL WHERE ps.patient_id = $1")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let newest: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM notes WHERE patient_id = $1 AND signed_at IS NOT NULL ORDER BY signed_at DESC LIMIT 1")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let Some((text, note_id, at)) = row else {
+        return Ok(Json(json!({ "text": null, "stale": true })));
+    };
+    let recent: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM access_log WHERE staff_id = $1 AND action = 'patient.viewed' AND subject_id = $2 AND detail = 'summary' AND at > now() - interval '1 hour' LIMIT 1")
+        .bind(a.staff.id).bind(pid.to_string()).fetch_optional(&s.pool).await.unwrap_or(None);
+    if recent.is_none() {
+        auth::log(&s.pool, Some(a.staff.id), "patient.viewed", Some(("patient", pid.to_string())), &a.device, "summary").await;
+    }
+    Ok(Json(json!({ "text": text, "updated_at": at, "stale": newest.map(|n| n.0) != note_id })))
 }
 
 #[cfg(test)]

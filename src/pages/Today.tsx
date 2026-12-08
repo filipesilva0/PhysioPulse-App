@@ -12,6 +12,8 @@ import { Badge, SkelRows } from "../components/ui";
 import { NewAppointment, RecordPayment } from "../components/Sheets";
 import { apptItems, openMenu } from "../components/menus";
 import { patientNav } from "./Patients";
+import { useEffect } from "react";
+import { writeSummaryIfDue, type Summary } from "../lib/summary";
 
 export default function Today() {
   const app = useApp();
@@ -46,6 +48,16 @@ export default function Today() {
   const later = sessions.filter((x) => x !== upNext && x.status !== "done" && x.status !== "cancelled" && new Date(x.ends_at) > now);
   const past = sessions.filter((x) => x !== upNext && !later.includes(x));
   const forNext = upNext?.patient_id ? todo.filter((t) => t.patientId === upNext.patient_id) : [];
+  // Who they are and what they have, in two lines (8 Dec 2026): written by this computer's model after a note is
+  // signed, or here when there's none yet or a newer note; clinical roles only.
+  const clinicalRole = me.role === "owner" || me.role === "therapist";
+  const canAi = me.role === "owner" || (me.role === "therapist" && !!me.ai_enabled);
+  const sumPid = clinicalRole && upNext?.patient_id ? upNext.patient_id : null;
+  const sum = useApi<Summary>(sumPid ? `/patients/${sumPid}/summary` : null);
+  useEffect(() => {
+    if (!sumPid || !canAi || !sum.data) return;
+    void writeSummaryIfDue(sumPid, sum.data, lang).then((done) => { if (done) sum.reload(); });
+  }, [sumPid, sum.data, canAi, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const mins = upNext ? Math.round((new Date(upNext.starts_at).getTime() - now.getTime()) / 60000) : 0;
   const when = !upNext ? "" : state(upNext) === "now" ? L(`Agora, até às ${hm(upNext.ends_at)}`, `Now, until ${hm(upNext.ends_at)}`)
     : mins < 60 ? L(`Daqui a ${mins} min`, `In ${mins} min`) : L(`Às ${hm(upNext.starts_at)}`, `At ${hm(upNext.starts_at)}`);
@@ -108,6 +120,11 @@ export default function Today() {
                 </div>
               )}
             </div>
+            {sumPid && sum.data?.text && (
+              <p className="nc-sum" title={L("Resumo automático, escrito a partir da ficha depois da última nota assinada. Confirme na ficha.", "Automatic summary, written from the file after the last signed note. Check the file.")}>
+                <span className="nc-sum-src">{L("Resumo automático", "Automatic summary")}</span>{sum.data.text}
+              </p>
+            )}
             {forNext.length > 0 && (
               <ul className="nc-list" aria-label={L("Antes de começar", "Before you start")}>
                 {forNext.map((t) => <li key={t.key}><button onClick={t.act}><span className="trow-ic" aria-hidden="true">{t.icon}</span>{t.text}{t.detail && <span className="f-detail">{t.detail}</span>}</button></li>)}

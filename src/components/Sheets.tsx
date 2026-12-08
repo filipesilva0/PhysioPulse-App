@@ -396,7 +396,7 @@ export { RecordPayment, SellPlan } from "./MoneySheets";
 
 /** Phase 4 (archive and legal tools): shows the choice, exports nothing yet. */
 export const LOG_LABEL: Record<string, [string, string]> = {
-  "patient.viewed": ["Abriu a ficha", "Opened the file"], "patient.created": ["Criou a ficha", "Created the file"], "patient.updated": ["Alterou dados", "Changed details"],
+  "patient.viewed": ["Abriu a ficha", "Opened the file"], "patient.summary_saved": ["Guardou o resumo automático", "Saved the automatic summary"], "patient.created": ["Criou a ficha", "Created the file"], "patient.updated": ["Alterou dados", "Changed details"],
   "anamnesis.updated": ["Alterou a anamnese", "Changed the anamnesis"], "note.created": ["Começou uma nota", "Started a note"], "note.updated": ["Editou um rascunho", "Edited a draft"],
   "note.signed": ["Assinou uma nota", "Signed a note"], "note.draft_deleted": ["Apagou um rascunho", "Deleted a draft"], "test.recorded": ["Registou um teste", "Recorded a test"],
   "test.deleted": ["Apagou um teste", "Deleted a test"], "prescription.created": ["Registou uma prescrição", "Added a prescription"], "prescription.updated": ["Alterou uma prescrição", "Changed a prescription"],
@@ -439,7 +439,7 @@ export function AccessLog({ patientId, name }: { patientId: string; name: string
           <tbody>{data.map((r) => (
             <tr key={r.id}>
               <td className="num">{fmtDate(r.at, lang, { day: "2-digit", month: "2-digit", year: "numeric" })} {hm(r.at)}</td><td>{r.staff_name ?? "—"}</td>
-              <td>{LOG_LABEL[r.action] ? L(...LOG_LABEL[r.action]) : r.action}{r.action === "patient.viewed" && r.detail === "reduced" ? L(" (vista reduzida)", " (reduced view)") : r.action === "patient.viewed" && r.detail === "consent" ? L(" (consentimento)", " (consent)") : ""}</td>
+              <td>{LOG_LABEL[r.action] ? L(...LOG_LABEL[r.action]) : r.action}{r.action === "patient.viewed" && r.detail === "reduced" ? L(" (vista reduzida)", " (reduced view)") : r.action === "patient.viewed" && r.detail === "consent" ? L(" (consentimento)", " (consent)") : r.action === "patient.viewed" && r.detail === "summary" ? L(" (resumo em Hoje)", " (summary on Today)") : ""}</td>
               <td>{r.device}</td>
             </tr>
           ))}</tbody></table></div>

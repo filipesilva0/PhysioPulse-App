@@ -179,6 +179,17 @@ pub async fn device_tool(State(s): State<AppState>, a: Auth, headers: axum::http
     super::agent::device_tool(&s, &a, &headers, r).await
 }
 
+/// Hoje's up-next summary (8 Dec 2026): the file text for the app's model, saving what it wrote, reading it back.
+pub async fn summary_source(State(s): State<AppState>, a: Auth, headers: axum::http::HeaderMap, axum::extract::Path(pid): axum::extract::Path<Uuid>, Json(r): Json<super::agent::BriefReq>) -> ApiResult<Json<Value>> {
+    super::agent::summary_source(&s, &a, &headers, pid, r.lang()).await
+}
+pub async fn summary_save(State(s): State<AppState>, a: Auth, axum::extract::Path(pid): axum::extract::Path<Uuid>, Json(r): Json<super::agent::SummaryReq>) -> ApiResult<Json<Value>> {
+    super::agent::summary_save(&s, &a, pid, r).await
+}
+pub async fn summary_get(State(s): State<AppState>, a: Auth, axum::extract::Path(pid): axum::extract::Path<Uuid>) -> ApiResult<Json<Value>> {
+    super::agent::summary_get(&s, &a, pid).await
+}
+
 /// The one-step assistant (11 Nov 2026): the AI answers one JSON intent, the server does the rest. Used when the
 /// model can't use tools.
 pub(crate) async fn ask_legacy(s: &AppState, a: &Auth, r: AskReq) -> ApiResult<Json<Value>> {

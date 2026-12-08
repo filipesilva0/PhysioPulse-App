@@ -165,6 +165,10 @@
 .nc-who { min-width: 0; }
 .nc-who h2 { margin: 0; font-family: var(--font); font-size: 20px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
 .nc-who p { margin: 2px 0 0; color: var(--text2); }
+/* The two-line summary of who comes next (8 Dec 2026): body text, the source named first in the secondary colour. */
+.nc-sum { margin: 12px 0 0; color: var(--text); max-width: 62ch; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.nc-sum-src { color: var(--text2); font-size: var(--fs-sub, 12px); margin-right: 6px; }
+.nc-sum-src::after { content: " ·"; }
 .nc-actions { margin-left: auto; display: flex; gap: 8px; }
 .nc-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .nc-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 0; border: 0; background: none; text-align: left; color: var(--text); flex-wrap: wrap; }

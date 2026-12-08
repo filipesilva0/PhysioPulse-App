@@ -86,5 +86,33 @@ ok(call('POST', f"/assistant/changes/{v['change']['id']}/apply", owner).status_c
 if PSQL:
     ok(sql(f"SELECT phone FROM patients WHERE id = '{celes}'") == '961 222 333', 'Apply changes the phone')
 
+# ── Hoje's up-next summary: written by the app's model, saved, read back by clinical roles only ──
+r = call('GET', f'/patients/{celes}/summary', owner)
+ok(r.status_code == 200 and r.json()['text'] is None and r.json()['stale'], 'no summary yet: none, and due')
+r = call('POST', f'/patients/{celes}/summary/source', owner, {'lang': 'pt'})
+src = r.json()
+ok(r.status_code == 200 and 'Dor lombar' in src['text'] and 'terapia manual' in src['text'] and src['note_id'] == n, 'source: the file text and the newest signed note')
+ok(call('POST', f'/patients/{celes}/summary/source', recep, {'lang': 'pt'}).status_code == 403, 'reception can’t read the source')
+ok(call('PUT', f'/patients/{celes}/summary', recep, {'text': 'x'}).status_code == 403, 'reception can’t write a summary')
+ok(call('PUT', f'/patients/{celes}/summary', owner, {'text': '   '}).status_code == 400, 'an empty summary is refused')
+r = call('PUT', f'/patients/{celes}/summary', owner, {'text': 'Celestina, 3 semanas de dor lombar.\nMelhora com terapia manual (dor 6→4).', 'note_id': src['note_id']})
+ok(r.status_code == 200 and '\n' not in r.json()['text'], 'owner saves it (one paragraph)')
+r = call('GET', f'/patients/{celes}/summary', ther)
+ok(r.status_code == 200 and 'dor lombar' in r.json()['text'] and r.json()['stale'] is False, 'therapist reads it, up to date')
+ok(call('GET', f'/patients/{celes}/summary', recep).status_code == 403, 'reception never sees it (clinical)')
+r = call('GET', f'/patients/{celes}', recep)
+ok('Melhora' not in r.text, 'not in reception’s view of the file')
+call('GET', f'/patients/{celes}/summary', ther)
+log = call('GET', '/access-log?limit=200', owner).json()
+views = [x for x in log if x['action'] == 'patient.viewed' and x.get('detail') == 'summary' and x.get('subject_id') == celes]
+ok(len(views) == 1, f'reading it is logged, once an hour per person ({len(views)})')
+n2 = call('POST', f'/patients/{celes}/notes', owner, {'text': 'Sessão 2: marcha 20 min sem dor.', 'blocks': []}).json()['id']
+call('POST', f'/notes/{n2}/sign', owner)
+ok(call('GET', f'/patients/{celes}/summary', owner).json()['stale'] is True, 'a newer signed note makes it due again')
+r = call('POST', f'/patients/{celes}/anonymise', owner, {'confirm_name': 'Celestina Marques'})
+ok(r.status_code == 200, 'anonymise the patient')
+if PSQL:
+    ok(sql(f"SELECT count(*) FROM patient_summaries WHERE patient_id = '{celes}'") == '0', 'anonymising removes the summary (it names the person)')
+
 print(f'\n{fails} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

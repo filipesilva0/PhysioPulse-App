@@ -136,6 +136,8 @@ async fn scrub(tx: &mut Transaction<'_, Postgres>, id: Uuid, name: &str) -> ApiR
     sqlx::query("DELETE FROM documents WHERE patient_id = $1").bind(id).execute(&mut **tx).await?;
     // Discharge letters are written to a named person (and their doctor): removed like the other letters.
     sqlx::query("DELETE FROM discharge_letters WHERE patient_id = $1").bind(id).execute(&mut **tx).await?;
+    // The AI's two-line summary of who the person is and what they have (Hoje's "up next" card).
+    sqlx::query("DELETE FROM patient_summaries WHERE patient_id = $1").bind(id).execute(&mut **tx).await?;
     sqlx::query("DELETE FROM class_attendees WHERE patient_id = $1 AND appointment_id IN (SELECT id FROM appointments WHERE status = 'booked' AND starts_at > now())")
         .bind(id).execute(&mut **tx).await?;
     sqlx::query("UPDATE appointments SET status = 'cancelled' WHERE patient_id = $1 AND status = 'booked' AND starts_at > now()").bind(id).execute(&mut **tx).await?;

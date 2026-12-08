@@ -26,6 +26,7 @@ import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { DraftCard, RecordSheet, Recordings, useRec, type RecordingDraft } from "../components/Recording";
 import { DictateButton } from "../components/LocalChat";
 import { useLocalStatus } from "../lib/localAi";
+import { writeSummary } from "../lib/summary";
 import { PortalAccess } from "../components/PortalSheets";
 import { anamnesisDrafts, noteDrafts, type NoteDraft } from "../lib/drafts";
 
@@ -659,6 +660,8 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
       const id = await saveDraft();
       const r = await api<{ document_id: string | null }>("POST", `/notes/${id}/sign`);
       reset();
+      // A new summary for Hoje's up-next card, written in the background by this computer's model (8 Dec 2026).
+      if (canAi) void writeSummary(pid, lang);
       if (r.document_id) toast(L("Nota assinada e guardada em PDF no arquivo", "Note signed and saved as PDF in the archive"));
       else toast(L("Nota assinada. O PDF não foi guardado no arquivo do servidor.", "Note signed. The PDF couldn’t be saved in the server archive."),
         () => { api("POST", `/notes/${id}/pdf`).then(() => toast(L("PDF guardado no arquivo", "PDF saved in the archive"))).catch((e) => toast(isErr(e) ? e.message : String(e))); },
