@@ -1,3 +1,6 @@
+## 2026-12-08 — iPhone 1.1.2: graphite dark mode
+Dark mode in neutral graphite (page #1E1E1F, rows #2A2A2C, fields #323234, text #ECECEC, symbols #B4B4B8), the same as the website; sage accent kept. Only `Core/Theme.swift` colours. **Proof:** `ios.yml` build and screenshots.
+
 ## 2026-12-08 — Windows app can't reach the server (app 0.24.0, server 0.27.1)
 Owner on the Windows PC: "Não foi possível contactar o servidor", while the iPhone reaches it. Not confirmed on the PC (it was offline for Claude); the likely cause is an old saved address (Tailscale `100.68.180.126:8095` from Nov) with Tailscale off on that PC. Workaround: Mudar de servidor… → `physiopulse-clinica.duckdns.org` (or `192.168.1.64:8095` on the clinic Wi-Fi). An outdated app gets "Atualize a aplicação", not this message. Old apps only checked for updates after sign-in, so they couldn't update while the server was out of reach.
 - Sign-in screen: update check at launch, "Há uma versão nova… Atualizar" under the form (works without the server: updates come from GitHub).

@@ -1,6 +1,6 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "date": "2026-12-08",
-  "notes_pt": "Modo escuro em cinzento-sálvia em vez de preto; o ecrã de entrada fica ao centro.",
-  "notes_en": "Dark mode in sage-grey instead of black; the sign-in screen sits in the middle."
+  "notes_pt": "Modo escuro em grafite, como na app do Mac.",
+  "notes_en": "Dark mode in graphite, like the Mac app."
 }

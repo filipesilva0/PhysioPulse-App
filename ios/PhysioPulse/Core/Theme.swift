@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 
+/// Dark mode is neutral graphite like the Mac app (owner, 8 Dec 2026), with the sage accent.
 /// The iPhone app's look (owner's reference screens, 8 Dec 2026): a soft, muted sage green on a warm off-white page,
 /// rounded filled fields with a leading symbol, one pill-shaped primary button per screen, the centred logo, and
 /// grouped lists with symbols, trailing values and chevrons. Every colour has a light and a dark variant, and the
@@ -15,15 +16,15 @@ enum Theme {
     /// Text on the accent fill.
     static let onSage = dynamic(0xFFFFFF, 0x12201A)
     /// Headings on the page: a deep green-black rather than pure black.
-    static let ink = dynamic(0x26342A, 0xE6EDE6)
+    static let ink = dynamic(0x26342A, 0xECECEC)
     /// The page behind grouped lists and the sign-in screens.
-    static let page = dynamic(0xF6F5F0, 0x141916)
+    static let page = dynamic(0xF6F5F0, 0x1E1E1F)
     /// Rows of grouped lists (and cards) on the page.
-    static let card = dynamic(0xFFFFFF, 0x1F2622)
+    static let card = dynamic(0xFFFFFF, 0x2A2A2C)
     /// Filled text fields.
-    static let field = dynamic(0xE2E8DF, 0x27302A)
+    static let field = dynamic(0xE2E8DF, 0x323234)
     /// Leading symbols inside fields and list rows that aren't the accent.
-    static let muted = dynamic(0x5A6B5E, 0xA3B5A6)
+    static let muted = dynamic(0x5A6B5E, 0xB4B4B8)
 }
 
 extension UIColor {
