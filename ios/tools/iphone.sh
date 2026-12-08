@@ -75,23 +75,47 @@ double-click "Atualizar iPhone" in this folder.
 EOF
 }
 
-# The iPhone to install on: "<devicectl id> <hardware udid>" of the first paired iPhone (cable or Wi-Fi).
+# The iPhone to install on: "<devicectl id> <hardware udid> <name>" of the first iPhone the Mac can use (cable first,
+# then Wi-Fi). devicectl's JSON is read loosely (its field values have changed between Xcode versions); if it finds
+# nothing, `xctrace` (the list Xcode's device menu uses) is tried. Why nothing was found goes to $WHY.
+WHY="$(mktemp)"
 find_iphone() {
   J="$(mktemp)"
-  xcrun devicectl list devices --json-output "$J" >/dev/null 2>&1 || { rm -f "$J"; return 1; }
-  /usr/bin/python3 - "$J" <<'PY'
+  xcrun devicectl list devices --json-output "$J" >/dev/null 2>"$WHY.err" || echo "devicectl: $(head -3 "$WHY.err")" >> "$WHY"
+  R="$(/usr/bin/python3 - "$J" "$WHY" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1]))["result"]["devices"]
-def ok(x):
-    h, c = x.get("hardwareProperties", {}), x.get("connectionProperties", {})
-    return h.get("platform") == "iOS" and h.get("deviceType") == "iPhone" and c.get("pairingState") == "paired"
-phones = [x for x in d if ok(x)]
-phones.sort(key=lambda x: x.get("connectionProperties", {}).get("transportType") != "wired")
-if phones:
-    p = phones[0]
-    print(p["identifier"], p["hardwareProperties"].get("udid", ""), p.get("deviceProperties", {}).get("name", "iPhone").replace(" ", "_"))
+why = open(sys.argv[2], "a")
+try:
+    d = json.load(open(sys.argv[1])).get("result", {}).get("devices", [])
+except Exception as e:
+    why.write("devicectl: no list (%s)\n" % e); d = []
+low = lambda v: str(v or "").lower()
+found = []
+for x in d:
+    h, c, p = x.get("hardwareProperties", {}), x.get("connectionProperties", {}), x.get("deviceProperties", {})
+    name = p.get("name") or h.get("marketingName") or "iPhone"
+    kind = " ".join(low(h.get(k)) for k in ("platform", "deviceType", "productType", "marketingName"))
+    if "iphone" not in kind and "ios" not in low(h.get("platform")): continue
+    if low(h.get("reality")) == "virtual" or "simulator" in kind: continue
+    pair = low(c.get("pairingState"))
+    why.write("%s: pairing=%s, connection=%s, tunnel=%s, developer mode=%s\n" % (name, pair or "?", c.get("transportType") or "none",
+              c.get("tunnelState") or "?", p.get("developerModeStatus") or "?"))
+    if pair and pair != "paired": continue
+    found.append((low(c.get("transportType")) != "wired", x.get("identifier", ""), h.get("udid", ""), name))
+found.sort()
+if found:
+    _, ident, udid, name = found[0]
+    print(ident or udid, udid, name.replace(" ", "_"))
 PY
-  rm -f "$J"
+)"
+  rm -f "$J" "$WHY.err"
+  if [ -z "$R" ]; then
+    # What Xcode's device menu shows: "Name (26.1) (00008110-0012345678901234)", real devices before "== Simulators ==".
+    R="$(xcrun xctrace list devices 2>/dev/null | awk '/^== Simulators/{exit} /^== Devices/{d=1; next} d' \
+        | grep -i 'iphone' | head -1 \
+        | sed -n 's/^\(.*\) ([0-9.]*) (\([0-9A-Fa-f-]*\))$/\2 \2 \1/p' | awk '{u=$1; $1=""; $2=""; sub(/^  /,""); gsub(/ /,"_"); print u, u, $0}')"
+  fi
+  [ -n "$R" ] && echo "$R"
 }
 
 version_in_repo() { sed -n 's/^MARKETING_VERSION *= *//p' "$IOS/Config/Base.xcconfig" | head -1; }
@@ -118,6 +142,11 @@ update() {
   DEV="$1"; UDID="$2"; NAME="$(echo "${3:-iPhone}" | tr '_' ' ')"
   if [ -z "$DEV" ]; then
     [ $QUIET = 1 ] && exit 0
+    if [ -s "$WHY" ]; then printf '\nO que o Mac vê / What the Mac sees:\n'; sed 's/^/  /' "$WHY"; fi
+    printf '\nSe o iPhone aparece com "pairing=unpaired": desligue o cabo, volte a ligar e toque em Confiar no iPhone.\n'
+    printf 'Se "developer mode=disabled": iPhone › Definições › Privacidade e segurança › Modo de programador › ligar e reiniciar.\n'
+    printf 'If it shows "pairing=unpaired": unplug, plug in again and tap Trust on the iPhone. If "developer mode=disabled": turn on\n'
+    printf 'Settings › Privacy & Security › Developer Mode on the iPhone and restart it.\n'
     fail "Não encontrei o iPhone. Ligue-o com o cabo, desbloqueie-o e confie neste Mac. / No iPhone found: plug it in, unlock it and trust this Mac."
   fi
 
