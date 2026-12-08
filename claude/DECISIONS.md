@@ -355,3 +355,8 @@ Owner: "everything should be editable. i cant remove anything from finances, eve
 - A package can start at any session ("Em que sessão vai").
 - The owner has no fixed salary: Finanças shows the month's result as theirs.
 - iPhone: record any session of today or earlier; quick recordings are linked to a patient later.
+
+## 8 Dec 2026 — Anamnese redesign; Questionários later
+Owner: "ill eventually want to do a full redesign of the anamnese page, as its wildly incomplete, as well as add a Forms/Questionnaires page". Shown a proposal (ten sections, adult/child, one-section editing; a Questionários page), the owner chose **"Only the Anamnese for now"** on 8 Dec.
+- Claude's calls: the child version is suggested for patients under 16; red flags are asked with Não/Sim (positive ones stay in `red_flags`, "Não" answers in `details.flags_no`); nothing in the anamnesis is required; one section is edited at a time.
+- Open: which Portuguese paper versions of StarT Back, Roland-Morris and Tampa the owner uses (for the Questionários page).
