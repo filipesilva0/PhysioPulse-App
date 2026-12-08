@@ -148,6 +148,8 @@ pub const PT: &[(&str, &str)] = &[
      "Preencha o nome da clínica, o seu nome e um email válido."),
     ("Fill in the note first: the AI only rewrites what’s there.",
      "Preencha a nota primeiro: a IA só reescreve o que lá está."),
+    ("Write the summary first.",
+     "Escreva o resumo primeiro."),
     ("Fill in the parts marked [a completar] before approving.",
      "Complete as partes marcadas [a completar] antes de aprovar."),
     ("Fill in your name and a valid email.",
