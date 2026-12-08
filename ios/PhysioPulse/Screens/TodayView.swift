@@ -13,6 +13,9 @@ struct TodayView: View {
     @State private var marked = 0
     @State private var failed = 0
     @State private var device: PendingDevice?
+    @State private var unlinked: [RecordingRow] = []
+    @State private var linking: RecordingRow?
+    @State private var quickRecord = false
 
     private var me: Me? { model.me }
     private var today: [Appointment] { (list ?? []).filter { $0.kind != "block" && $0.status != "cancelled" }.sorted { $0.startsAt < $1.startsAt } }
@@ -43,6 +46,30 @@ struct TodayView: View {
                         }
                     }
                 }
+                if !unlinked.isEmpty {
+                    Section {
+                        ForEach(unlinked) { r in
+                            Button { linking = r } label: {
+                                LabeledContent {
+                                    Text(r.status == "ready" ? L("Associar…", "Link…") : r.status == "failed" ? L("Falhou", "Failed") : L("A preparar", "Preparing"))
+                                } label: {
+                                    Label {
+                                        Text(Fmt.when(Dates.parse(r.createdAt) ?? Date()))
+                                        Text(Fmt.minutes(r.seconds ?? 0))
+                                    } icon: { Image(systemName: "waveform") }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .swipeActions {
+                                Button(role: .destructive) { Task { await deleteRecording(r) } } label: { Label(L("Apagar", "Delete"), systemImage: "trash") }
+                            }
+                        }
+                    } header: {
+                        Text(L("Gravações por associar", "Recordings to Link"))
+                    } footer: {
+                        Text(L("Escolha o utente de cada gravação. O rascunho da nota fica depois na ficha dele.", "Choose each recording’s patient. Its note draft then waits in their file."))
+                    }
+                }
                 if !mine.isEmpty {
                     Section(me?.role == "reception" ? L("Sessões de hoje", "Today’s Sessions") : L("As minhas sessões", "My Sessions")) {
                         ForEach(mine) { a in row(a) }
@@ -56,13 +83,24 @@ struct TodayView: View {
             }
             .listRowBackground(Theme.card)
             }
-            .overlay { LoadState(loading: list == nil, error: list == nil ? error : nil, empty: list != nil && today.isEmpty && devices.isEmpty,
+            .overlay { LoadState(loading: list == nil, error: list == nil ? error : nil, empty: list != nil && today.isEmpty && devices.isEmpty && unlinked.isEmpty,
                                  emptyTitle: L("Nada marcado para hoje", "Nothing Booked Today"), emptyIcon: "calendar", retry: load) }
             .pageBackground()
             .navigationTitle(L("Hoje", "Today"))
             .routes()
             .refreshable { await load() }
             .task { await load(); openDemo() }
+            .toolbar {
+                // Quick record: start now, choose the patient later (owner, 8 Dec 2026).
+                if me?.canRecord == true {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { quickRecord = true } label: { Label(L("Gravação rápida", "Quick Recording"), systemImage: "mic") }
+                            .disabled(model.recorder.isActive)
+                    }
+                }
+            }
+            .sheet(isPresented: $quickRecord) { StartRecordingSheet(patientId: nil, patientName: "", appointmentId: nil) }
+            .sheet(item: $linking) { r in LinkRecordingSheet(recording: r, today: today) { Task { await load(); marked += 1 } } }
             .reloadOnChange(load)
             .sensoryFeedback(.success, trigger: marked)
             .sensoryFeedback(.error, trigger: failed)
@@ -99,6 +137,10 @@ struct TodayView: View {
             list = try await API.shared.get("/appointments?from=\(q(Dates.iso(d0)))&to=\(q(Dates.iso(Dates.addDays(d0, 1))))")
             error = nil
             if me?.isOwner == true { devices = (try? await API.shared.get("/alerts", as: Alerts.self).devices) ?? [] }
+            if me?.canRecord == true {
+                struct Unlinked: Decodable { var recordings: [RecordingRow] }
+                unlinked = (try? await API.shared.get("/recordings/unlinked", as: Unlinked.self).recordings) ?? unlinked
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -106,6 +148,10 @@ struct TodayView: View {
 
     private func mark(_ a: Appointment, _ status: String) async {
         do { try await ApptActions.mark(a, status); marked += 1 } catch { actionError = error.localizedDescription; failed += 1 }
+    }
+
+    private func deleteRecording(_ r: RecordingRow) async {
+        do { try await API.shared.call("DELETE", "/recordings/\(r.id)"); unlinked.removeAll { $0.id == r.id } } catch { actionError = error.localizedDescription; failed += 1 }
     }
 
     private func decide(_ d: PendingDevice, _ what: String) async {

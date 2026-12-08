@@ -4,7 +4,8 @@ import SwiftUI
 struct StartRecordingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
-    let patientId: String
+    /// nil: quick record, linked to the patient afterwards (Hoje › Por associar).
+    let patientId: String?
     let patientName: String
     let appointmentId: String?
 
@@ -21,8 +22,9 @@ struct StartRecordingSheet: View {
                         ForEach(NoteTemplates.all) { t in Text(t.name).tag(t.id) }
                     }
                 } footer: {
-                    Text(L("A gravação vai só para o servidor da clínica. A IA da clínica faz o rascunho da nota; a gravação é apagada quando a nota é assinada (ou ao fim de 30 dias).",
-                           "The recording goes only to the clinic server. The clinic’s AI drafts the note; the recording is deleted when the note is signed (or after 30 days)."))
+                    Text((patientId == nil ? L("Escolhe o utente depois, em Hoje › Por associar. ", "You choose the patient afterwards, in Today › To Link. ") : "")
+                         + L("Continua a gravar com o ecrã bloqueado. A gravação vai só para o servidor da clínica. A IA da clínica faz o rascunho da nota; a gravação é apagada quando a nota é assinada (ou ao fim de 30 dias).",
+                             "It keeps recording with the screen locked. The recording goes only to the clinic server. The clinic’s AI drafts the note; the recording is deleted when the note is signed (or after 30 days)."))
                 }
                 Section {
                     Button {
@@ -32,14 +34,20 @@ struct StartRecordingSheet: View {
                     }
                     .disabled(busy)
                 } header: {
-                    Text(L("\(patientName.split(separator: " ").first.map(String.init) ?? patientName) aceitou ser gravado?", "Did \(patientName.split(separator: " ").first.map(String.init) ?? patientName) agree to be recorded?"))
-                        .textCase(nil)
+                    Group {
+                        if patientId == nil {
+                            Text(L("O utente aceitou ser gravado?", "Did the patient agree to be recorded?"))
+                        } else {
+                            Text(L("\(patientName.split(separator: " ").first.map(String.init) ?? patientName) aceitou ser gravado?", "Did \(patientName.split(separator: " ").first.map(String.init) ?? patientName) agree to be recorded?"))
+                        }
+                    }
+                    .textCase(nil)
                 }
             }
             .listRowBackground(Theme.card)
             }
             .pageBackground()
-            .navigationTitle(L("Gravar sessão", "Record Session"))
+            .navigationTitle(patientId == nil ? L("Gravação rápida", "Quick Recording") : L("Gravar sessão", "Record Session"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L("Cancelar", "Cancel")) { dismiss() } }
@@ -153,6 +161,101 @@ struct RecordingSheet: View {
             if r.state != .error {
                 self.error = L("Não foi possível enviar o fim da gravação. Verifique a ligação e toque em Enviar de novo.", "Couldn’t send the end of the recording. Check the connection and tap Send Again.")
             }
+        }
+    }
+}
+
+/// Link a quick recording to its patient and, if there is one today, that patient's session (owner, 8 Dec 2026:
+/// "a quick record button to later link to a patient"). Once linked, its draft waits in the patient's file.
+struct LinkRecordingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let recording: RecordingRow
+    /// Today's appointments (to offer the session it belongs to).
+    let today: [Appointment]
+    var done: () -> Void
+
+    @State private var query = ""
+    @State private var list: [PatientRow] = []
+    @State private var chosen: PatientRow?
+    @State private var appointmentId: String?
+    @State private var busy = false
+    @State private var error: String?
+
+    private var sessions: [Appointment] {
+        guard let p = chosen else { return [] }
+        return today.filter { $0.patientId == p.id || ($0.attendees ?? []).contains { $0.patientId == p.id } }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Group {
+                if let p = chosen {
+                    Section(L("Utente", "Patient")) {
+                        LabeledContent(p.name) { Button(L("Mudar", "Change")) { chosen = nil; appointmentId = nil } }
+                    }
+                    if !sessions.isEmpty {
+                        Section(L("Sessão de hoje", "Today’s Session")) {
+                            Picker(L("Sessão", "Session"), selection: $appointmentId) {
+                                Text(L("Nenhuma", "None")).tag(String?.none)
+                                ForEach(sessions) { a in Text("\(Fmt.time(Dates.parse(a.startsAt) ?? Date())) · \(Fmt.kind(a.kind))").tag(Optional(a.id)) }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        }
+                    }
+                    Section {
+                        Button { Task { await link() } } label: { Label(L("Associar a \(p.name)", "Link to \(p.name)"), systemImage: "link") }
+                            .disabled(busy)
+                    }
+                } else {
+                    Section {
+                        ForEach(list) { p in
+                            Button {
+                                chosen = p
+                                appointmentId = today.first { $0.patientId == p.id && $0.status != "cancelled" }?.id
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(p.name).foregroundStyle(.primary)
+                                    Text("N.º \(Fmt.number(p.number))").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text(L("Gravação de \(Fmt.when(Dates.parse(recording.createdAt) ?? Date())), \(Fmt.minutes(recording.seconds ?? 0))",
+                               "Recorded \(Fmt.when(Dates.parse(recording.createdAt) ?? Date())), \(Fmt.minutes(recording.seconds ?? 0))")).textCase(nil)
+                    }
+                }
+                }
+                .listRowBackground(Theme.card)
+            }
+            .pageBackground()
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Procurar utente", "Search Patients"))
+            .task(id: query) { await load() }
+            .navigationTitle(L("Associar gravação", "Link Recording"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Cancelar", "Cancel")) { dismiss() } } }
+            .errorAlert($error)
+        }
+    }
+
+    private func load() async {
+        if !query.isEmpty { try? await Task.sleep(nanoseconds: 250_000_000) }
+        let t = query.trimmed
+        list = (try? await API.shared.get("/patients?limit=100" + (t.isEmpty ? "" : "&q=\(q(t))"))) ?? list
+    }
+
+    private func link() async {
+        guard let p = chosen else { return }
+        busy = true; defer { busy = false }
+        var body: [String: Any] = ["patient_id": p.id]
+        body["appointment_id"] = appointmentId ?? NSNull()
+        do {
+            try await API.shared.call("POST", "/recordings/\(recording.id)/link", body)
+            done()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

@@ -64,6 +64,9 @@ enum Demo {
         case "/staff/t1/phones": return fill(#"[{"id": "s1", "name": "iPhone de Filipa", "code": "P4K-9TW", "expires_at": "@27T12:00@", "this_device": true}]"#)
         case "/status": return Data(#"{"setup_needed": false, "clinic": "Clínica", "version": "0.25.0"}"#.utf8)
         default:
+            if p == "/recordings/unlinked" {
+                return fill(#"{"recordings": [{"id": "q1", "status": "ready", "seconds": 1260, "template": "blank", "error": null, "note_id": null, "created_by_name": "Filipa Sousa", "created_at": "@0T08:40@"}]}"#)
+            }
             if p.hasSuffix("/recordings") {
                 return fill(#"{"recordings": [{"id": "r1", "status": "ready", "seconds": 1820, "template": "lowback", "error": null, "note_id": null, "created_by_name": "Filipa Sousa", "created_at": "@-1T10:50@"}], "speech": null}"#)
             }

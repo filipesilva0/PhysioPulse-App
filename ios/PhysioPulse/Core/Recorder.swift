@@ -43,7 +43,8 @@ final class Recorder {
 
     // ───────── start ─────────
 
-    func start(patientId: String, name: String, template: String, appointmentId: String?) async throws {
+    /// `patientId` nil: quick record (8 Dec 2026), linked to a patient afterwards from Hoje › Por associar.
+    func start(patientId: String?, name: String, template: String, appointmentId: String?) async throws {
         guard !isActive else { return }
         error = nil
         state = .starting
@@ -60,7 +61,7 @@ final class Recorder {
             var body: [String: Any] = ["template": template, "blocks": NoteTemplates.blocks(template).map(\.json), "lang": Prefs.shared.lang.rawValue]
             body["appointment_id"] = appointmentId ?? NSNull()
             struct Started: Decodable { var id: String }
-            let r = try await API.shared.send("POST", "/patients/\(patientId)/recordings", body, as: Started.self)
+            let r = try await API.shared.send("POST", patientId.map { "/patients/\($0)/recordings" } ?? "/recordings", body, as: Started.self)
             recordingId = r.id
             self.patientId = patientId
             patientName = name
