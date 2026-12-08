@@ -986,6 +986,58 @@ pub async fn ask(s: &AppState, a: &Auth, headers: &HeaderMap, r: AskReq) -> ApiR
     Ok(done(text, None, list, None, &steps, &memo))
 }
 
+// ───────── the same assistant, with the app's own model (8 Dec 2026) ─────────
+//
+// Owner, 8 Dec 2026: the app has llama.cpp built in, and "the assistant should be able to easily fetch any and all
+// available info in this app". The model then runs on the person's computer, so the loop of `ask` runs there too
+// (src/lib/deviceAssistant.ts): the app asks for the brief and the tools once, its model chooses tools, and each
+// tool runs here, through `run`, exactly as above — the same role checks, the same access log (every look-up goes
+// through the app's endpoints as this person), changes kept for Apply. The server never sees the model's text
+// except the tool calls it is asked to run.
+
+#[derive(serde::Deserialize)]
+pub struct BriefReq { lang: Option<String> }
+
+/// The brief and the tools for this person, for the model on their computer.
+pub async fn device_brief(s: &AppState, a: &Auth, headers: &HeaderMap, r: BriefReq) -> ApiResult<Json<Value>> {
+    let en = r.lang.as_deref() == Some("en");
+    let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
+    let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
+    auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, "on this computer").await;
+    Ok(Json(json!({ "system": brief(&x).await?, "tools": tools(a), "max_rounds": MAX_ROUNDS })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct ToolReq { name: String, #[serde(default)] arguments: Value, lang: Option<String> }
+
+/// Runs one tool the model on the person's computer chose. Answers what to tell the model and what to show:
+/// `read` (text for the model, a step and maybe a list to show), `retry` (why it couldn't), `ask` (a question back
+/// with things to tap), `change` (a change waiting for Apply) or `done` (a finished answer, the month summary).
+pub async fn device_tool(s: &AppState, a: &Auth, headers: &HeaderMap, r: ToolReq) -> ApiResult<Json<Value>> {
+    let en = r.lang.as_deref() == Some("en");
+    let name = cut(&r.name, 60);
+    // Arguments come as an object, or as the JSON text of one (OpenAI's format).
+    let args = match &r.arguments {
+        Value::String(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
+        v => v.clone(),
+    };
+    let args = if args.is_object() { args } else { json!({}) };
+    let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
+    let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
+    Ok(Json(match run(&x, &name, &args).await? {
+        Out::Read { text, step, list } => json!({ "kind": "read", "text": cut(&text, 7000), "step": step, "list": list, "memo": memo_of(&text) }),
+        Out::Retry(why) => json!({ "kind": "retry", "text": if why.is_empty() { "something needed is missing".to_string() } else { why } }),
+        Out::Ask(q) => json!({ "kind": "ask", "text": q.text, "list": q.list, "choices": q.choices }),
+        Out::Change(p) => {
+            let change = assistant::store(s, a, &p).await?;
+            auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, &format!("{} · on this computer", p.skill)).await;
+            let memo = format!("Prepared (waiting for Apply): {}", p.rows.iter().map(|r| format!("{}: {} → {}", r[0], r[1], r[2])).collect::<Vec<_>>().join("; "));
+            json!({ "kind": "change", "change": change, "memo": memo })
+        }
+        Out::Done(Json(v)) => json!({ "kind": "done", "reply": v }),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

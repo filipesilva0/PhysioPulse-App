@@ -208,6 +208,8 @@ pub fn app(state: auth::AppState) -> Router {
         .route("/ai/read-receipt", post(ai4::read_receipt))
         .route("/ai/report", post(ai4::draft_report))
         .route("/ai/assistant", post(asst::ask))
+        .route("/ai/assistant/brief", post(asst::device_brief))
+        .route("/ai/assistant/tool", post(asst::device_tool))
         .route("/finance/reports", get(ai4::list_reports).post(ai4::save_report))
         .route("/finance/reports/figures", get(ai4::report_figures))
         .route("/finance/reports/:id", delete(ai4::delete_report))

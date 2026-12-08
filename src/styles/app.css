@@ -1393,6 +1393,10 @@ textarea.input { border-radius: var(--r-md); padding: 10px 12px; }
 .btn.dictate { min-width: 36px; padding: 0 9px; }
 .btn.dictate.listening { color: var(--bad); box-shadow: inset 0 0 0 1.5px var(--bad); }
 .btn.dictate.working { color: var(--a); }
+/* The Dictate button inside a text area's corner (progress notes). */
+.dictate-field { position: relative; }
+.dictate-field:has(> .btn.dictate) > textarea { padding-right: 52px; }
+.dictate-field > .btn.dictate { position: absolute; right: 8px; bottom: 8px; }
 @media (prefers-reduced-motion: no-preference) { .btn.dictate.listening { animation: dictate-pulse 1.4s ease-in-out infinite; } }
 @keyframes dictate-pulse { 50% { box-shadow: inset 0 0 0 1.5px var(--bad), 0 0 0 4px color-mix(in srgb, var(--bad) 18%, transparent); } }
 

@@ -168,6 +168,17 @@ pub async fn ask(State(s): State<AppState>, a: Auth, headers: axum::http::Header
     super::agent::ask(&s, &a, &headers, r).await
 }
 
+/// The assistant with the model on the person's computer (8 Dec 2026): the brief and tools, then one tool at a time.
+pub async fn device_brief(State(s): State<AppState>, a: Auth, headers: axum::http::HeaderMap, Json(r): Json<super::agent::BriefReq>) -> ApiResult<Json<Value>> {
+    may_use(&a)?;
+    super::agent::device_brief(&s, &a, &headers, r).await
+}
+
+pub async fn device_tool(State(s): State<AppState>, a: Auth, headers: axum::http::HeaderMap, Json(r): Json<super::agent::ToolReq>) -> ApiResult<Json<Value>> {
+    may_use(&a)?;
+    super::agent::device_tool(&s, &a, &headers, r).await
+}
+
 /// The one-step assistant (11 Nov 2026): the AI answers one JSON intent, the server does the rest. Used when the
 /// model can't use tools.
 pub(crate) async fn ask_legacy(s: &AppState, a: &Auth, r: AskReq) -> ApiResult<Json<Value>> {

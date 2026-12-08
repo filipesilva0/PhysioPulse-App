@@ -24,6 +24,8 @@ import { DischargeLetter, ReimbursementPack } from "../components/LetterSheets";
 import { AnonymisePatient, DeletePatient, ExportRecord } from "../components/LegalSheets";
 import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { DraftCard, RecordSheet, Recordings, useRec, type RecordingDraft } from "../components/Recording";
+import { DictateButton } from "../components/LocalChat";
+import { useLocalStatus } from "../lib/localAi";
 import { PortalAccess } from "../components/PortalSheets";
 import { anamnesisDrafts, noteDrafts, type NoteDraft } from "../lib/drafts";
 
@@ -632,6 +634,7 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
   useEffect(() => { const t = setTimeout(() => autosave(true), AUTOSAVE_MS); return () => clearTimeout(t); }, [tpl, blocks, text, aiUsed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => autosave(true), []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Owner: a plain-text draft (no titles, no SOAP) from what's filled in. Nothing is saved; Use puts it in Free notes. */
+  const localAi = useLocalStatus();
   const rewrite = async () => {
     setRw({ state: "working" });
     try { const r = await api<{ text: string }>("POST", "/ai/rewrite-note", { patient_id: pid, template: tname(tpl), blocks, text, lang }); setRw({ state: "done", result: r.text }); }
@@ -688,7 +691,11 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
           )}
         </div>
         <Field label={L("Notas livres", "Free notes")}>
-          <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={L("O que foi feito, como respondeu, plano para a próxima sessão", "What you did, how they responded, plan for next session")} />
+          {/* Dictation on this computer (Whisper large-v3, built into the app, 8 Dec 2026): the words are added to the text. */}
+          <div className="dictate-field">
+            <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={L("O que foi feito, como respondeu, plano para a próxima sessão", "What you did, how they responded, plan for next session")} />
+            {canAi && <DictateButton status={localAi} disabled={busy} onText={(t) => { const v = store.current.text; setText(v.trim() ? `${v.trimEnd()} ${t}` : t); }} />}
+          </div>
         </Field>
         <div className="note-bar">
           {canAi && <button className="btn ai" onClick={rewrite} disabled={busy || empty || rw.state === "working" || (!!ai.data && !ai.data.available)}><Sparkles />{L("Reescrever com IA", "Rewrite with AI")}</button>}

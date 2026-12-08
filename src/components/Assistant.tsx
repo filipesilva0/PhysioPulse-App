@@ -4,8 +4,7 @@ import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import { aiOffText, useAiStatus } from "./Ai";
 import { DictateButton, LocalChat } from "./LocalChat";
-import { localStatus } from "../lib/localAi";
-import type { LocalStatus } from "../lib/localAi";
+import { useLocalStatus } from "../lib/localAi";
 import { isMac } from "../lib/platform";
 
 type Row = [string, string, string];
@@ -59,9 +58,12 @@ export function Assistant({ onClose }: { onClose: () => void }) {
   const [input, setInput] = useState("");
   const [acting, setActing] = useState<string | null>(null);
   // On-device AI (the app's own C++ module): a second mode, and dictation (speech to text on this computer) in both.
-  const [local, setLocal] = useState<LocalStatus | null>(null);
-  const [mode, setMode] = useState<"clinic" | "device">("clinic");
-  useEffect(() => { void localStatus().then(setLocal); }, [mode]);
+  // When the clinic's AI can't be reached and this computer has a chat model, it opens on this computer (8 Dec 2026:
+  // the built-in AI is the one that always works); the person can still switch.
+  const local = useLocalStatus();
+  const [picked, setMode] = useState<"clinic" | "device" | null>(null);
+  const clinicDown = !!ai.data && !ai.data.available;
+  const mode = picked ?? (local?.built && local.chat_model && clinicDown ? "device" : "clinic");
   const log = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { log.current?.scrollTo({ top: 1e6, behavior: "smooth" }); }, [msgs, busy]);

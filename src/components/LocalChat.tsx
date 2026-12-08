@@ -6,7 +6,7 @@ import { FolderOpen, Mic, Send, Square } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { isErr } from "../lib/api";
 import { isMac } from "../lib/platform";
-import { cancelDictation, finishDictation, localChat, localChatStop, openModelsFolder, startDictation, stopTranscribing } from "../lib/localAi";
+import { cancelDictation, chooseModelsFolder, finishDictation, getModel, localChat, localChatStop, startDictation, stopTranscribing } from "../lib/localAi";
 import type { LocalMsg, LocalStatus } from "../lib/localAi";
 
 interface Msg { id: number; who: "me" | "bot"; text: string; error?: boolean }
@@ -63,6 +63,25 @@ export function DictateButton({ status, onText, disabled }: { status: LocalStatu
   );
 }
 
+/** No model of this kind in the folder: say so plainly and offer the two ways out (point to the folder that has
+ *  them, or get the recommended one). The same in the assistant and in Settings. */
+export function MissingModel({ kind, status }: { kind: "chat" | "stt"; status: LocalStatus }) {
+  const { L, toast } = useApp();
+  const choose = async () => { try { await chooseModelsFolder(); } catch (e) { toast(isErr(e) ? e.message : String(e)); } };
+  return (
+    <div className="msg bot" role="status">
+      {kind === "chat"
+        ? (status.dir_ok ? L("A pasta dos modelos não tem nenhum modelo de conversa (.gguf). Escolha a pasta onde os tem, por exemplo a do Lotus.", "The models folder has no chat model (.gguf). Choose the folder where you keep them, such as Lotus’s.")
+          : L("Para conversar neste computador, escolha a pasta onde tem os modelos (.gguf), por exemplo a do Lotus.", "To chat on this computer, choose the folder where you keep your models (.gguf), such as Lotus’s."))
+        : L("A pasta dos modelos não tem o Whisper. Escolha a pasta onde o tem, ou descarregue o Whisper large-v3 (3,1 GB) para essa pasta.", "The models folder has no Whisper model. Choose the folder that has it, or download Whisper large-v3 (3.1 GB) into that folder.")}
+      <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button className="btn sm" onClick={() => void choose()}><FolderOpen size={13} /> {L("Escolher pasta…", "Choose Folder…")}</button>
+        <button className="btn sm" onClick={() => void getModel(kind)}>{kind === "chat" ? L("Obter o Gemma 4…", "Get Gemma 4…") : L("Obter o Whisper…", "Get Whisper…")}</button>
+      </div>
+    </div>
+  );
+}
+
 export function LocalChat({ status }: { status: LocalStatus }) {
   const { L, lang, me } = useApp();
   ensure(me.id);
@@ -94,7 +113,7 @@ export function LocalChat({ status }: { status: LocalStatus }) {
       put((m) => ({ ...m, text: r.text.trim() || m.text }));
     } catch (e) {
       const code = isErr(e) ? e.code : undefined;
-      const msg = code === "no_model" ? L("Ainda não há modelo de conversa neste computador. Veja abaixo como o instalar.", "There’s no chat model on this computer yet. See below how to install it.")
+      const msg = code === "no_model" ? L("Não há modelo de conversa na pasta dos modelos.", "There’s no chat model in the models folder.")
         : code === "too_long" ? L("A conversa ficou longa demais. Comece uma nova.", "The conversation got too long. Start a new one.")
         : code === "load_failed" ? L("Não foi possível carregar o modelo. Feche outras apps e tente de novo.", "Couldn’t load the model. Close other apps and try again.")
         : L("A IA deste computador não conseguiu responder. Tente de novo.", "The on-device AI couldn’t answer. Try again.");
@@ -110,12 +129,7 @@ export function LocalChat({ status }: { status: LocalStatus }) {
     <>
       <div className="chat-log" ref={log} aria-live="polite">
         <div className="msg bot">{L(`Esta conversa corre ${here}: nada sai do computador e não vê dados da clínica.`, `This conversation runs ${here}: nothing leaves the computer and it can’t see clinic data.`)}</div>
-        {missing && (
-          <div className="msg bot err-msg" role="status">
-            {L("Falta o modelo. Corra tools/local-ai/setup.sh uma vez (descarrega o Gemma 4).", "The model is missing. Run tools/local-ai/setup.sh once (it downloads Gemma 4).")}
-            <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => void openModelsFolder()}><FolderOpen size={13} /> {L("Abrir pasta dos modelos", "Open Models Folder")}</button></div>
-          </div>
-        )}
+        {missing && <MissingModel kind="chat" status={status} />}
         {state.msgs.map((m) => (
           <div key={m.id} className={`msg ${m.who}${m.error ? " err-msg" : ""}`}>
             {m.text || (state.busy && m.who === "bot" ? <span className="skel" style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5 }} aria-label={L("A escrever…", "Writing…")} /> : null)}
