@@ -3,7 +3,7 @@ Owner: "redesign the clinics website so it looks more like the apps, and less ai
 - `site.css` rewritten: Foco column (760 px), green section headings over hairlines, plain rows; the iPhone app's sage palette, filled fields and capsule buttons; system font. Gone: the teal top, Manrope (files and `/fonts/*` routes removed), the big mark panel, rounded panels on every section, shadows.
 - `html.rs › home()`: title + intro + one grey facts line; "O que precisa?" as one grouped list (prices, Pedir marcação, Todos os preços); Como trabalhamos, Como marcar, Horário, Contactos as plain rows. The request form's service choice is a grouped list, the time of day a segmented control. `site.css?v=<version>` so browsers fetch the new file at once.
 - **Proof:** `cargo build` 0 warnings, `cargo test` 13/13; e2e_website ALL PASS and e2e_portal ALL PASSED on fresh databases; screenshots (1280 and 390, light and dark) in `/mnt/project-files/website-redesign/`. Not checked visually: the signed-in patient area pages (same classes, now plain sections).
-- Dark mode is a soft green-grey `#1C1F1C`, never pure black (owner on the iPhone app, 8 Dec).
+- Dark mode is a dark green-grey `#141916` (rows `#1F2622`, fields `#27302A`), the same as iPhone 1.1.1, never pure black (owner, 8 Dec).
 - Next: owner runs the installer on ZimaOS; merge PR 13.
 
 ## 2026-12-06 — Bigger Windows taskbar icon (app 0.23.1)
