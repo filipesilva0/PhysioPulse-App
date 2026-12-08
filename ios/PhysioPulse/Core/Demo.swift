@@ -58,6 +58,7 @@ enum Demo {
             [{"id": "p1", "number": 12, "name": "Marta Pereira", "phone": "912 345 678", "therapist_name": "Filipa Sousa", "next_at": "@1T09:00@", "plan": {"name_pt": "Pacote 10 sessões", "name_en": "10-session pack", "kind": "pack", "remaining": 6}},
              {"id": "p2", "number": 31, "name": "João Carvalho", "phone": "913 222 111", "therapist_name": "Filipa Sousa", "next_at": "@0T10:00@", "plan": null},
              {"id": "p3", "number": 44, "name": "Rosa Fernandes", "phone": "961 000 222", "therapist_name": "Filipa Sousa", "next_at": "@0T11:30@", "plan": null},
+             {"id": "i1", "number": 70, "name": "Escola Básica do Sol", "phone": "265 123 456", "therapist_name": null, "next_at": null, "plan": null, "kind": "institution", "members": 3},
              {"id": "p4", "number": 52, "name": "Tiago Martins", "phone": null, "therapist_name": "Ana Rocha", "next_at": "@0T14:00@", "plan": null},
              {"id": "p5", "number": 60, "name": "Inês Lopes", "phone": "934 555 666", "therapist_name": "Filipa Sousa", "next_at": "@0T16:00@", "plan": {"name_pt": "Mensalidade", "name_en": "Monthly plan", "kind": "monthly", "remaining": null}}]
             """#)
