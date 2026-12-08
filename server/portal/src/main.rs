@@ -346,10 +346,6 @@ async fn not_found(State(st): State<St>, uri: axum::http::Uri) -> Response {
     html_response(StatusCode::NOT_FOUND, html::not_found(lang, &name), false)
 }
 
-fn font(body: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], body).into_response()
-}
-
 fn asset(ct: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "public, max-age=3600")], body).into_response()
 }
@@ -359,9 +355,6 @@ fn app(st: St) -> Router {
         .route("/health", get(health))
         .route("/site.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../static/site.css")) }))
         .route("/icon.svg", get(|| async { asset("image/svg+xml", include_str!("../static/icon.svg")) }))
-        // The brand's face (Manrope, OFL, variable), served from here: nothing is loaded from other servers.
-        .route("/fonts/manrope.woff2", get(|| async { font(include_bytes!("../static/fonts/manrope-latin.woff2")) }))
-        .route("/fonts/manrope-ext.woff2", get(|| async { font(include_bytes!("../static/fonts/manrope-latin-ext.woff2")) }))
         // Removes the old site's service worker from returning visitors' browsers (it was registered at /sw.js).
         .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../static/sw-reset.js")).into_response() }))
         .route("/robots.txt", get(|State(st): State<St>| async move {

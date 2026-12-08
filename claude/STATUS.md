@@ -1,3 +1,10 @@
+## 2026-12-08 — Website looks like the apps (website 0.3.0) — owner chose "Ship it"; installer `server-installers/install-physiopulse-0.27.0-website-0.3.0.sh`
+Owner: "redesign the clinics website so it looks more like the apps, and less ai". Rules: DESIGN.md › The public website.
+- `site.css` rewritten: Foco column (760 px), green section headings over hairlines, plain rows; the iPhone app's sage palette, filled fields and capsule buttons; system font. Gone: the teal top, Manrope (files and `/fonts/*` routes removed), the big mark panel, rounded panels on every section, shadows.
+- `html.rs › home()`: title + intro + one grey facts line; "O que precisa?" as one grouped list (prices, Pedir marcação, Todos os preços); Como trabalhamos, Como marcar, Horário, Contactos as plain rows. The request form's service choice is a grouped list, the time of day a segmented control. `site.css?v=<version>` so browsers fetch the new file at once.
+- **Proof:** `cargo build` 0 warnings, `cargo test` 13/13; e2e_website ALL PASS and e2e_portal ALL PASSED on fresh databases; screenshots (1280 and 390, light and dark) in `/mnt/project-files/website-redesign/`. Not checked visually: the signed-in patient area pages (same classes, now plain sections).
+- Dark mode is a dark green-grey `#141916` (rows `#1F2622`, fields `#27302A`), the same as iPhone 1.1.1, never pure black (owner, 8 Dec).
+- Next: owner runs the installer on ZimaOS. PR 13 merged 8 Dec.
 ## 2026-12-08 — iPhone 1.1.1: dark mode not black, sign-in centred
 Owner feedback on 1.1.0. Dark page #141916, rows #1F2622 on every list (`Theme.card`), fields #27302A; the boot and app-switcher covers use the page colour. Sign-in, Criar conta and the code steps sit centred vertically. **Proof:** `ios.yml` builds and screenshots light and dark.
 
