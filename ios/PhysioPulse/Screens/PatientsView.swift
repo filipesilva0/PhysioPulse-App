@@ -27,6 +27,7 @@ struct PatientsView: View {
                           emptyTitle: query.isEmpty ? L("Ainda não há utentes", "No Patients Yet") : L("Nenhum utente encontrado", "No Patients Found"),
                           emptyIcon: "person.2", retry: load)
             }
+            .pageBackground()
             .navigationTitle(L("Utentes", "Patients"))
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Nome, número ou telefone", "Name, number or phone"))
             .autocorrectionDisabled()

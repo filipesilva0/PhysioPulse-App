@@ -1,3 +1,9 @@
+## 2026-12-08 — iPhone 1.1.0: sage look, opens on Entrar
+Owner sent two reference screens as the style for the iPhone app, and asked that it open on Log in with Sign up second (DECISIONS 8 Dec). Details: DESIGN.md › The iPhone app, sage look.
+- `Core/Theme.swift`: sage palette (light/dark), `PillButtonStyle`, `IconField`, `BrandMark` (new `Logo` template image from the app icon), `InitialsAvatar`, `.pageBackground()` on every list.
+- Sign-in rebuilt: opens on Entrar (server address inside the form only the first time, then a "Servidor" link and sheet); **Criar conta** with an invite code (`POST /auth/signup`, then the two-step setup) is the secondary path; code, two-step setup and waiting-for-approval steps in the same style. Lock screen and Definições (grouped rows with symbols, values, chevrons; Este iPhone and Como atualizar are pushed screens) restyled.
+- **Proof:** GitHub Actions (`ios.yml`, Xcode on macOS): device and Simulator builds green, screenshots light and dark of Entrar, Criar conta, first run, lock screen and every tab. No server change. **Not verified here:** on a real iPhone, and Criar conta against a real server (same call as the desktop's).
+
 ## 2026-12-06 — Bigger Windows taskbar icon (app 0.23.1)
 Owner: "fix the task bar icon being so small. make it the size of claudes own". The Windows `.ico` had the Mac icon's margin and shadow (the 256 px frame used ~86 % of the square) and a small mark. New `brand/physiopulse-icon-windows.svg`: full-bleed rounded tile, mark ×1.3, line 30 (was 27.8); `src-tauri/icons/icon.ico` rendered from it in 15 sizes (16–256, incl. 125/150 % scaling sizes). Mac `icon.icns` unchanged (macOS wants the margin). Proof: frames compared side by side at 24/32/48 px on a dark taskbar colour. Not checked on a real Windows taskbar (Windows caches icons: unpin/pin if the old one stays).
 

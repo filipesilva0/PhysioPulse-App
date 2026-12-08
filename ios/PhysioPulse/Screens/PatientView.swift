@@ -43,6 +43,7 @@ struct PatientView: View {
             }
         }
         .overlay { LoadState(loading: file == nil, error: file == nil ? error : nil, empty: false, emptyTitle: "", emptyIcon: "", retry: load) }
+        .pageBackground()
         .navigationTitle(file?.patient.name ?? name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -325,6 +326,7 @@ struct NoteView: View {
                 Section(L("Nota", "Note")) { Text(note.text).textSelection(.enabled) }
             }
         }
+        .pageBackground()
         .navigationTitle(Dates.parse(note.signedAt).map(Fmt.date) ?? L("Nota", "Note"))
         .navigationBarTitleDisplayMode(.inline)
     }

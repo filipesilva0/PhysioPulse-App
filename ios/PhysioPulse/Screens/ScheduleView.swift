@@ -47,6 +47,7 @@ struct ScheduleView: View {
                 }
             }
             .overlay { LoadState(loading: list == nil, error: list == nil ? error : nil, empty: false, emptyTitle: "", emptyIcon: "", retry: load) }
+            .pageBackground()
             .navigationTitle(L("Agenda", "Schedule"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

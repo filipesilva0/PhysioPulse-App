@@ -94,6 +94,7 @@ struct NoteComposer: View {
                            "Once signed, the note can’t be changed, and it’s filed as a PDF in the patient’s folder."))
                 }
             }
+            .pageBackground()
             .navigationTitle(patientName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
