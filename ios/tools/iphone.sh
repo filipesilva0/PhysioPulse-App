@@ -24,6 +24,9 @@ fail() { printf '\n✗ %s\n' "$1" >&2; [ $QUIET = 1 ] && notify "$1"; exit 1; }
 notify() { osascript -e "display notification \"$1\" with title \"PhysioPulse iPhone\"" >/dev/null 2>&1 || true; }
 
 [ "$(uname)" = "Darwin" ] || fail "Isto só funciona num Mac. / This only works on a Mac."
+# As root (sudo, or a Terminal left in "sudo -i"), the Mac can't see the iPhone paired to your account, nor your
+# Apple certificate in your keychain.
+[ "$(id -u)" = 0 ] && fail "Está a correr como root. Feche este Terminal (ou escreva exit) e corra sem sudo, com a sua conta normal. / Running as root: close this Terminal (or type exit) and run it without sudo, as your normal user."
 xcode-select -p >/dev/null 2>&1 && command -v xcodebuild >/dev/null || fail "Instale o Xcode (App Store), abra-o uma vez e aceite a licença. / Install Xcode, open it once and accept the licence."
 
 team_from_keychain() {
