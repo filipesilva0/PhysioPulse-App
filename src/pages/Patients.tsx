@@ -9,7 +9,7 @@ import { ChangePlan, InvoiceSheet, InvoiceViewer, SellPlan, VoidPayment } from "
 import { openMenu } from "../components/menus";
 import { api, download, isErr } from "../lib/api";
 import {
-  useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, REGIONS, SYMPTOMS, RED_FLAGS, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
+  useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, redFlagLabel, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
   regionLabel, symptomLabel, consentLabel, kindLabel, statusLabel, ymd, docKindLabel, fileSize, DOC_ACCEPT, serverMade,
   type Anamnesis, type Block, type DocKind, type DocumentRow, type ConsentKind, type ConsentRow, type ConsentText, type ConsentFull, type Note, type PatientFile,
   type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
@@ -26,6 +26,7 @@ import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { DraftCard, RecordSheet, Recordings, useRec, type RecordingDraft } from "../components/Recording";
 import { PortalAccess } from "../components/PortalSheets";
 import { anamnesisDrafts, noteDrafts, type NoteDraft } from "../lib/drafts";
+import { Anamnese } from "../components/Anamnese";
 
 /** Another page can ask for a tab when it opens a file (Today › A seguir › Nota de evolução). */
 export const patientNav: { tab: Tab | null } = { tab: null };
@@ -189,7 +190,7 @@ export default function Patients() {
           <p className="small muted" style={{ marginBottom: 14, display: "flex", gap: 6, alignItems: "center" }}><Lock size={13} />{L("Só profissionais de saúde veem a informação clínica.", "Only health professionals can see clinical information.")}</p>
         )}
         {tab === "summary" && <Summary f={f} clinical={clinical} go={setTab} />}
-        {tab === "anamnese" && <Anamnese key={p.id} pid={p.id} an={f.anamnesis ?? null} />}
+        {tab === "anamnese" && <Anamnese key={p.id} pid={p.id} an={f.anamnesis ?? null} birth={p.birth_date} />}
         {tab === "notes" && <Notes key={p.id} pid={p.id} name={p.name} notes={f.notes ?? []} docs={f.documents ?? []} todayAppt={f.appointments.find((x) => x.status !== "cancelled" && ymd(new Date(x.starts_at)) === ymd(new Date()))?.id ?? null} />}
         {tab === "tests" && <Tests pid={p.id} tests={f.tests ?? []} />}
         {view === "docs" && <DocsView tab={tab}>
@@ -218,7 +219,7 @@ function Summary({ f, clinical, go }: { f: PatientFile; clinical: boolean; go: (
   const { L, lang } = useApp();
   const now = new Date().toISOString();
   const an = f.anamnesis;
-  const flags = (an?.red_flags ?? []).map((k) => RED_FLAGS.find((r) => r[0] === k)?.[1][lang === "pt" ? 0 : 1] ?? k);
+  const flags = (an?.red_flags ?? []).map((k) => redFlagLabel(k, lang));
   const notes = (f.notes ?? []).filter((n) => n.signed_at).slice(0, 2);
   const rx = f.prescriptions.filter((x) => x.remaining > 0);
   const upcoming = f.appointments.filter((x) => x.status === "booked" && x.starts_at > now).reverse().slice(0, 3);
@@ -233,10 +234,11 @@ function Summary({ f, clinical, go }: { f: PatientFile; clinical: boolean; go: (
         <section className="tile sum-wide" aria-label={L("Queixa e objetivos", "Complaint and goals")}>
           <div className="tile-head"><h2>{L("Queixa e objetivos", "Complaint and goals")}</h2>{more("anamnese", L("Anamnese", "Anamnesis"))}</div>
           {flags.length > 0 && <p className="sum-flags" role="note"><TriangleAlert size={15} />{L("Sinais de alerta: ", "Red flags: ")}{flags.join(", ")}</p>}
-          {an?.main_complaint || an?.goals ? (
+          {an?.main_complaint || an?.goals || an?.details?.impression ? (
             <dl className="sum-dl">
               {an?.main_complaint && <div><dt>{L("Queixa principal", "Main complaint")}</dt><dd>{an.main_complaint}</dd></div>}
               {an?.goals && <div><dt>{L("Objetivos", "Goals")}</dt><dd>{an.goals}</dd></div>}
+              {an?.details?.impression && <div><dt>{L("Impressão clínica", "Clinical impression")}</dt><dd>{an.details.impression}</dd></div>}
               {(an?.regions ?? []).length > 0 && <div><dt>{L("Regiões", "Regions")}</dt><dd>{an!.regions.map((r) => `${regionLabel(r.region, lang)}${r.symptoms.length ? ` (${r.symptoms.map((x) => symptomLabel(x, lang).toLowerCase()).join(", ")})` : ""}`).join(" · ")}</dd></div>}
             </dl>
           ) : <p className="muted">{L("Anamnese ainda por preencher.", "Anamnesis not filled in yet.")}</p>}
@@ -321,180 +323,6 @@ function PatientActions({ f }: { f: PatientFile }) {
           {item(<Trash2 size={14} />, L("Apagar utente…", "Delete Patient…"), () => openSheet(<DeletePatient pid={p.id} name={p.name} number={p.number} />), true, !owner)}
         </div>
       )}
-    </div>
-  );
-}
-
-// ───────── anamnesis ─────────
-
-const EMPTY_AN = { main_complaint: "", history: "", medication: "", medical_history: "", goals: "", regions: [] as Region[], red_flags: [] as string[] };
-
-type AnSection = "complaint" | "health" | "regions" | "flags";
-
-/** Anamnese: reads like a document; Editar (per section, or the whole form) switches to the form with Cancelar and Guardar.
- *  An empty anamnesis, or one with unsaved changes kept from before, opens straight in the form. */
-function Anamnese({ pid, an }: { pid: string; an: Anamnesis | null }) {
-  const { L, lang, toast } = useApp();
-  const init = useMemo(() => ({ ...EMPTY_AN, ...(an ? { main_complaint: an.main_complaint, history: an.history, medication: an.medication, medical_history: an.medical_history, goals: an.goals, regions: an.regions, red_flags: an.red_flags } : {}) }), [an]);
-  // Unsaved changes survive switching tabs or pages (audit C2): kept in memory until saved or cancelled.
-  const [v, setVState] = useState<typeof init>(() => (anamnesisDrafts.get(pid) as typeof init | undefined) ?? init);
-  const setV = (n: typeof init) => { setVState(n); if (JSON.stringify(n) === JSON.stringify(init)) anamnesisDrafts.delete(pid); else anamnesisDrafts.set(pid, n); };
-  const blank = JSON.stringify(init) === JSON.stringify(EMPTY_AN);
-  const [editing, setEditing] = useState(() => blank || anamnesisDrafts.has(pid));
-  const [open, setOpen] = useState<string[]>(v.regions.slice(0, 1).map((r) => r.region));
-  const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string>();
-  const dirty = JSON.stringify(v) !== JSON.stringify(init);
-  // A newer version from the server (after saving) replaces the form only if nothing is being typed.
-  useEffect(() => { if (!anamnesisDrafts.has(pid)) setVState(init); }, [init]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fields: [keyof typeof EMPTY_AN, string, string][] = [
-    ["main_complaint", L("Queixa principal", "Main complaint"), L("Ex.: dor cervical à direita há 3 meses", "E.g. right-sided neck pain for 3 months")],
-    ["history", L("História da condição atual", "History of current condition"), L("Início, evolução, episódios anteriores", "Onset, course, earlier episodes")],
-    ["goals", L("Objetivos do utente", "Patient goals"), L("Ex.: trabalhar 8 horas sem dor", "E.g. work 8 hours without pain")],
-    ["medication", L("Medicação", "Medication"), ""], ["medical_history", L("Antecedentes", "Medical history"), ""],
-  ];
-  const sections: { id: AnSection; title: string; keys?: (keyof typeof EMPTY_AN)[] }[] = [
-    { id: "complaint", title: L("Queixa e objetivos", "Complaint and goals"), keys: ["main_complaint", "history", "goals"] },
-    { id: "health", title: L("Saúde", "Health"), keys: ["medication", "medical_history"] },
-    { id: "regions", title: L("Regiões e sintomas", "Regions and symptoms") },
-    { id: "flags", title: L("Sinais de alerta", "Red flags") },
-  ];
-  const used = v.regions.map((x) => x.region);
-  const setRegion = (k: string, ch: Partial<Region>) => setV({ ...v, regions: v.regions.map((r) => r.region === k ? { ...r, ...ch } : r) });
-  const startEdit = (sec?: AnSection) => {
-    setEditing(true);
-    if (sec === "regions" && v.regions.length) setOpen(v.regions.map((r) => r.region));
-    setTimeout(() => {
-      const el = sec && document.getElementById(`an-${sec}`);
-      if (!el) return;
-      el.scrollIntoView({ block: "start", behavior: "smooth" });
-      const f = el.querySelector<HTMLElement>("textarea, input, .chip, button:not(.linkbtn)");
-      f?.focus({ preventScroll: true });
-      if (f instanceof HTMLTextAreaElement || (f instanceof HTMLInputElement && f.type === "text")) f.setSelectionRange(f.value.length, f.value.length);
-    }, 40);
-  };
-  const cancel = () => { anamnesisDrafts.delete(pid); setVState(init); setErr(undefined); if (!blank) setEditing(false); };
-  const save = async () => {
-    setBusy(true); setErr(undefined);
-    try { await api("PUT", `/patients/${pid}/anamnesis`, v); anamnesisDrafts.delete(pid); setEditing(false); toast(L("Anamnese guardada", "Anamnesis saved")); }
-    catch (e) { setErr(isErr(e) ? e.message : String(e)); } finally { setBusy(false); }
-  };
-  const savedBy = an?.updated_by_name ? L(`Atualizada por ${an.updated_by_name}, ${fmtDate(an.updated_at, lang)}.`, `Updated by ${an.updated_by_name}, ${fmtDate(an.updated_at, lang)}.`) : "";
-  const head = (sec: (typeof sections)[number], extra?: React.ReactNode) => (
-    <div className="foco-h">
-      <h2>{sec.title}</h2>
-      {extra ?? (!editing && <button className="linkbtn" onClick={() => startEdit(sec.id)} aria-label={L(`Editar ${sec.title.toLowerCase()}`, `Edit ${sec.title.toLowerCase()}`)}>{L("Editar", "Edit")}</button>)}
-    </div>
-  );
-
-  if (!editing) return (
-    <div className="an-read">
-      {sections.map((sec) => (
-        <section key={sec.id} id={`an-${sec.id}`}>
-          {head(sec)}
-          {sec.keys && (() => {
-            const filled = sec.keys.filter((k) => (init[k] as string).trim());
-            return filled.length === 0 ? <p className="an-empty">{L("Nada registado.", "Nothing recorded.")}</p> : (
-              <dl className="an-dl">
-                {fields.filter(([k]) => filled.includes(k)).map(([k, label]) => (
-                  <div key={k}><dt>{label}</dt><dd>{init[k] as string}</dd></div>
-                ))}
-              </dl>
-            );
-          })()}
-          {sec.id === "regions" && (init.regions.length === 0 ? <p className="an-empty">{L("Nenhuma região registada.", "No regions recorded.")}</p> : (
-            <dl className="an-dl">
-              {init.regions.map((r) => (
-                <div key={r.region}>
-                  <dt>{regionLabel(r.region, lang)}</dt>
-                  <dd>{r.symptoms.map((x) => symptomLabel(x, lang)).join(", ") || L("Sem sintomas assinalados", "No symptoms ticked")}{r.notes && <span className="an-note">{r.notes}</span>}</dd>
-                </div>
-              ))}
-            </dl>
-          ))}
-          {sec.id === "flags" && (init.red_flags.length === 0 ? <p className="an-empty">{L("Nenhum assinalado.", "None ticked.")}</p> : (
-            <ul className="an-flags">
-              {init.red_flags.map((k) => { const t = RED_FLAGS.find((r) => r[0] === k)?.[1]; return <li key={k}><TriangleAlert size={14} aria-hidden="true" />{t ? L(t[0], t[1]) : k}</li>; })}
-            </ul>
-          ))}
-        </section>
-      ))}
-      {savedBy && <p className="small muted an-by">{savedBy}</p>}
-    </div>
-  );
-
-  return (
-    <div className="an-edit">
-      {sections.slice(0, 2).map((sec) => (
-        <section key={sec.id} id={`an-${sec.id}`}>
-          {head(sec, <span />)}
-          <div className="grid2">
-            {fields.filter(([k]) => sec.keys!.includes(k)).map(([k, label, ph]) => (
-              <Field key={k} label={label}><textarea className="input" rows={k === "main_complaint" || k === "history" ? 3 : 2} value={v[k] as string} placeholder={ph} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></Field>
-            ))}
-          </div>
-        </section>
-      ))}
-      <section id="an-regions">
-        {head(sections[2], (
-          <div style={{ position: "relative" }}>
-            <button className="btn sm" onClick={() => setAdding(!adding)} aria-expanded={adding} aria-haspopup="menu"><Plus />{L("Adicionar região", "Add Region")}</button>
-            {adding && (
-              <div className="menu frosted right" role="menu" style={{ maxHeight: 300, overflow: "auto" }}>
-                {REGIONS.map(([k]) => (
-                  <button key={k} className="mi" role="menuitem" disabled={used.includes(k)} onClick={() => { setV({ ...v, regions: [...v.regions, { region: k, symptoms: [], notes: "" }] }); setOpen([...open, k]); setAdding(false); }}>
-                    <span className="chk">{used.includes(k) && <Check size={13} />}</span>{regionLabel(k, lang)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-        {v.regions.length === 0 && <p className="small muted" style={{ margin: "10px 0" }}>{L("Nenhuma região adicionada. Use “Adicionar região” para escolher onde dói.", "No regions yet. Use “Add Region” to choose where it hurts.")}</p>}
-        {v.regions.map((reg) => {
-          const isOpen = open.includes(reg.region);
-          return (
-            <div key={reg.region} className="region">
-              <div className="region-head">
-                <button className="iconbtn" aria-expanded={isOpen} aria-label={isOpen ? L("Recolher", "Collapse") : L("Expandir", "Expand")}
-                  onClick={() => setOpen(isOpen ? open.filter((x) => x !== reg.region) : [...open, reg.region])}>{isOpen ? <ChevronDown /> : <ChevronRight />}</button>
-                <span className="grow">{regionLabel(reg.region, lang)}</span>
-                {!isOpen && <span className="small muted">{reg.symptoms.map((s) => symptomLabel(s, lang)).join(", ") || L("Sem sintomas", "No symptoms")}</span>}
-                <button className="iconbtn" aria-label={L(`Remover ${regionLabel(reg.region, "pt").toLowerCase()}`, `Remove ${regionLabel(reg.region, "en").toLowerCase()}`)} onClick={() => setV({ ...v, regions: v.regions.filter((r) => r.region !== reg.region) })}><X /></button>
-              </div>
-              {isOpen && (
-                <div className="region-body">
-                  <div>
-                    <div className="small muted" style={{ marginBottom: 6, marginTop: 8 }}>{L("Sintomas", "Symptoms")}</div>
-                    <div className="chips">
-                      {SYMPTOMS.map(([s]) => (
-                        <button key={s} className="chip" aria-pressed={reg.symptoms.includes(s)}
-                          onClick={() => setRegion(reg.region, { symptoms: reg.symptoms.includes(s) ? reg.symptoms.filter((y) => y !== s) : [...reg.symptoms, s] })}>{symptomLabel(s, lang)}</button>
-                      ))}
-                    </div>
-                  </div>
-                  <Field label={L("Notas", "Notes")}><input className="input" value={reg.notes} onChange={(e) => setRegion(reg.region, { notes: e.target.value })} placeholder={L("Quando piora, quando alivia", "What makes it worse or better")} /></Field>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </section>
-      <section id="an-flags">
-        {head(sections[3], <span />)}
-        <div className="radio-row" style={{ margin: "10px 0 18px" }}>
-          {RED_FLAGS.map(([k, t]) => (
-            <label key={k} className="check"><input type="checkbox" checked={v.red_flags.includes(k)} onChange={(e) => setV({ ...v, red_flags: e.target.checked ? [...v.red_flags, k] : v.red_flags.filter((x) => x !== k) })} />{L(t[0], t[1])}</label>
-          ))}
-        </div>
-      </section>
-      <div className="an-bar" role="group" aria-label={L("Guardar a anamnese", "Save the anamnesis")}>
-        <span className="small muted grow" role="status">{dirty ? L("Alterações por guardar. Ficam guardadas aqui se mudar de página.", "Unsaved changes. They stay here if you switch pages.") : blank ? L("Preencha o que souber; pode completar depois.", "Fill in what you know; you can complete it later.") : savedBy}</span>
-        {(!blank || dirty) && <button className="btn" onClick={cancel} disabled={busy}>{L("Cancelar", "Cancel")}</button>}
-        <button className="btn pri" onClick={save} disabled={!dirty || busy}>{L("Guardar", "Save")}</button>
-      </div>
-      {err && <div className="err" role="alert">{err}</div>}
     </div>
   );
 }

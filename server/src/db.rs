@@ -28,6 +28,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0023_assistant_documents", include_str!("../migrations/0023_assistant_documents.sql")),
     ("0024_patient_accounts", include_str!("../migrations/0024_patient_accounts.sql")),
     ("0025_ai_key", include_str!("../migrations/0025_ai_key.sql")),
+    ("0026_anamnesis_v2", include_str!("../migrations/0026_anamnesis_v2.sql")),
 ];
 
 pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::Error> {

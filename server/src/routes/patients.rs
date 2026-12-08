@@ -276,7 +276,7 @@ async fn owner_of(s: &AppState, table: &str, id: Uuid) -> ApiResult<Uuid> {
 
 const ANAMNESIS_FIELDS: &[(&str, K)] = &[
     ("main_complaint", K::Text), ("history", K::Text), ("medication", K::Text), ("medical_history", K::Text),
-    ("goals", K::Text), ("regions", K::Json), ("red_flags", K::Json),
+    ("goals", K::Text), ("regions", K::Json), ("red_flags", K::Json), ("template", K::Text), ("details", K::Json),
 ];
 
 /// Owner/therapist: save the anamnesis (creates it the first time).
@@ -287,6 +287,12 @@ pub async fn put_anamnesis(State(s): State<AppState>, a: Auth, Path(pid): Path<U
         if body.get(key).is_some_and(|v| !v.is_array()) {
             return Err(AppError::BadRequest("Some details aren’t in the right format. Check dates, times and numbers."));
         }
+    }
+    // 8 Dec 2026 redesign: an adult or child template, and a flat object of details (src/anamnesis.rs).
+    let bad_template = body.get("template").is_some_and(|v| !matches!(v.as_str(), Some("adult" | "child")));
+    let bad_details = body.get("details").is_some_and(|v| !v.is_object() || v.to_string().len() > 64 * 1024);
+    if bad_template || bad_details {
+        return Err(AppError::BadRequest("Some details aren’t in the right format. Check dates, times and numbers."));
     }
     let mut tx = s.pool.begin().await?;
     sqlx::query("INSERT INTO anamnesis (patient_id) VALUES ($1) ON CONFLICT DO NOTHING").bind(pid).execute(&mut *tx).await?;

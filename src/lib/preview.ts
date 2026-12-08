@@ -116,8 +116,15 @@ const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   p1.anamnesis = {
     main_complaint: "Dor cervical à direita há 3 meses, irradia para a omoplata.", history: "Início gradual, sem trauma. Episódios semelhantes em 2023.",
     medication: "Ibuprofeno 400 mg em SOS.", medical_history: "Sem antecedentes relevantes.", goals: "Trabalhar 8 horas sem dor e voltar ao ginásio.",
-    regions: [{ region: "cervical", symptoms: ["pain", "stiffness"], notes: "Pior ao fim do dia ao computador." }, { region: "shoulder_r", symptoms: ["pain"], notes: "" }],
-    red_flags: [], updated_at: created, updated_by_name: "Filipe Silva",
+    regions: [{ region: "cervical", symptoms: ["pain", "stiffness"], notes: "", pain_now: 4, pain_worst: 7, pain_best: 2, pattern: "intermittent", spreads: "a omoplata, não passa do cotovelo" },
+      { region: "shoulder_r", symptoms: ["pain"], notes: "Ao elevar o braço acima da cabeça.", pain_now: 2, pain_worst: 5, pattern: "intermittent" }],
+    red_flags: [], updated_at: created, updated_by_name: "Filipe Silva", template: "adult",
+    details: { course: "worse", previous: "Um em 2024, passou em 2 semanas", worse: ["computer", "driving", "looking_up"], better: ["heat", "movement"],
+      worst_time: "evening", irritability: "moderate", behaviour_notes: "Rigidez de manhã durante 10 min; acorda 1 vez por noite ao virar-se.",
+      limits: "Trabalhar ao computador (aguenta 1 h), pegar no filho ao colo, natação", profession: "Contabilista, teletrabalho", dominance: "right",
+      conditions: ["thyroid"], allergies: "Nenhuma conhecida",
+      flags_no: ["weight_loss", "fever", "unwell", "night_pain", "cancer", "trauma", "cauda", "neuro", "vbi", "steroids", "first_over50"], flags_on: created.slice(0, 10),
+      psycho: ["stress", "poor_sleep"], psycho_notes: "Tem medo de que seja uma hérnia." } as Anamnesis["details"],
   };
   const t0 = addDays(new Date(), -15);
   [[-15, 6, "Avaliação inicial. NDI 24/50."], [-8, 5, "Mobilização C5–C6 e estabilização profunda."], [-4, 4, "Rotação melhorou 15°. Plano de exercícios atualizado."]].forEach(([d, pain, text], i) => {

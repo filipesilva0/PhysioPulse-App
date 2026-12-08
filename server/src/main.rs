@@ -10,6 +10,7 @@
 //! Runs on ZimaOS; reached through Nginx Proxy Manager (HTTPS) at the clinic's public address.
 
 mod ai;
+mod anamnesis;
 mod auth;
 mod db;
 mod error;

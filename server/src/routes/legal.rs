@@ -216,28 +216,6 @@ fn st(v: &Value, k: &str) -> String {
     }
 }
 
-fn region_pt(k: &str) -> &str {
-    match k {
-        "cervical" => "Coluna cervical", "thoracic" => "Coluna dorsal", "lumbar" => "Coluna lombar",
-        "shoulder_r" => "Ombro direito", "shoulder_l" => "Ombro esquerdo", "elbow_r" => "Cotovelo direito",
-        "elbow_l" => "Cotovelo esquerdo", "wrist_hand" => "Punho e mão", "hip" => "Anca",
-        "knee_r" => "Joelho direito", "knee_l" => "Joelho esquerdo", "ankle_foot" => "Tornozelo e pé",
-        o => o,
-    }
-}
-fn symptom_pt(k: &str) -> &str {
-    match k {
-        "pain" => "dor", "stiffness" => "rigidez", "weakness" => "fraqueza", "tingling" => "formigueiro",
-        "numbness" => "dormência", "swelling" => "edema", "instability" => "instabilidade", "cramps" => "cãibras",
-        o => o,
-    }
-}
-fn red_flag_pt(k: &str) -> &str {
-    match k {
-        "weight_loss" => "Perda de peso", "fever" => "Febre", "night_pain" => "Dor noturna",
-        "neuro" => "Alterações neurológicas", "trauma" => "Trauma recente", o => o,
-    }
-}
 fn consent_pt(k: &str) -> &str {
     match k {
         "treatment" => "Consentimento informado para tratamento", "data" => "Tratamento de dados pessoais (RGPD)",
@@ -297,6 +275,7 @@ const RECORD_SQL: &str = "
       'today', to_char(now() AT TIME ZONE $2, 'YYYY-MM-DD'),
       'an', (SELECT json_build_object('main_complaint', an.main_complaint, 'history', an.history, 'medication', an.medication,
                 'medical_history', an.medical_history, 'goals', an.goals, 'regions', an.regions, 'red_flags', an.red_flags,
+                'template', an.template, 'details', an.details,
                 'updated', to_char(an.updated_at AT TIME ZONE $2, 'DD/MM/YYYY'), 'by', st.name)
              FROM anamnesis an LEFT JOIN staff st ON st.id = an.updated_by WHERE an.patient_id = $1),
       'tests', (SELECT COALESCE(json_agg(json_build_object('code', t.test_code, 'score', t.score, 'max', t.max_score,
@@ -356,22 +335,8 @@ fn record_lines(v: &Value, full: bool) -> Vec<Line> {
     let an = &v["an"];
     if an.is_object() {
         l.push(Line::Heading("Anamnese".into()));
-        labelled(&mut l, "Queixa principal", &st(an, "main_complaint"));
-        labelled(&mut l, "História atual", &st(an, "history"));
-        labelled(&mut l, "Antecedentes", &st(an, "medical_history"));
-        labelled(&mut l, "Medicação", &st(an, "medication"));
-        labelled(&mut l, "Objetivos", &st(an, "goals"));
-        for r in an["regions"].as_array().unwrap_or(&empty) {
-            let syms: Vec<&str> = r["symptoms"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(symptom_pt).collect()).unwrap_or_default();
-            let mut text = syms.join(", ");
-            if !st(r, "notes").is_empty() {
-                text = if text.is_empty() { st(r, "notes") } else { format!("{text}. {}", st(r, "notes")) };
-            }
-            labelled(&mut l, region_pt(&st(r, "region")), if text.is_empty() { "—" } else { &text });
-        }
-        let flags: Vec<&str> = an["red_flags"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(red_flag_pt).collect()).unwrap_or_default();
-        if !flags.is_empty() {
-            labelled(&mut l, "Sinais de alerta", &flags.join(", "));
+        for (label, value) in crate::anamnesis::lines(an, false) {
+            labelled(&mut l, &label, &value);
         }
         if !st(an, "updated").is_empty() {
             l.push(Line::Text(format!("Atualizada a {}{}", st(an, "updated"), if st(an, "by").is_empty() { String::new() } else { format!(" por {}", st(an, "by")) })));

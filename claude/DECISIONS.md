@@ -347,3 +347,8 @@ Owner (sign-in screen on Windows: "Não foi possível contactar o servidor"): "i
 - The app keeps the server's other addresses (its public https address from `/status`, and addresses used before) and switches when the saved one gives no answer (Claude's call).
 - Cache: **in memory only** while signed in, never on disk (Claude's call, keeping 3 Nov "no offline mode" and the iPhone's "nothing cached on disk"); one bar says the server is out of reach. Ask the owner before ever caching patient data on disk.
 - Loading placeholders shaped like the rows they stand for; the hand in the sign-in line centred; on Windows the PT/EN switch sits before the window buttons.
+
+## 8 Dec 2026 — Anamnese redesign; Questionários later
+Owner: "ill eventually want to do a full redesign of the anamnese page, as its wildly incomplete, as well as add a Forms/Questionnaires page". Shown a proposal (ten sections, adult/child, one-section editing; a Questionários page), the owner chose **"Only the Anamnese for now"** on 8 Dec.
+- Claude's calls: the child version is suggested for patients under 16; red flags are asked with Não/Sim (positive ones stay in `red_flags`, "Não" answers in `details.flags_no`); nothing in the anamnesis is required; one section is edited at a time.
+- Open: which Portuguese paper versions of StarT Back, Roland-Morris and Tampa the owner uses (for the Questionários page).
