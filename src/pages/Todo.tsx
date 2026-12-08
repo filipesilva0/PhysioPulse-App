@@ -2,7 +2,7 @@ import { CircleCheck, ListChecks } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { useAttention, groupLabel, GROUP_ORDER } from "../lib/attention";
 import { Layout } from "../components/Layout";
-import { Empty } from "../components/ui";
+import { Empty, SkelRows } from "../components/ui";
 import { TodoRows } from "./Today";
 
 /** A tratar (Foco, 29 Nov 2026): everything that needs someone, the most urgent first, each with its action. */
@@ -15,7 +15,7 @@ export default function Todo() {
       <div className="wrap foco">
         <div className="foco-head"><h1><ListChecks className="foco-ic" aria-hidden="true" />{L("A tratar", "To Do")}</h1></div>
         <p className="foco-sub">{!ready ? "…" : n ? L(`${n} ${n === 1 ? "assunto" : "assuntos"} · o mais urgente primeiro`, `${n} ${n === 1 ? "item" : "items"} · most urgent first`) : L("Nada por fazer", "Nothing to do")}</p>
-        {!ready && <div className="skel" style={{ height: 160, marginTop: 20 }} />}
+        {!ready && <SkelRows n={4} label={L("A carregar…", "Loading…")} />}
         {ready && n === 0 && <Empty icon={<CircleCheck />} title={L("Está tudo em dia", "All up to date")} text={L("Pedidos, lembretes, consentimentos e prazos aparecem aqui quando precisarem de si.", "Requests, reminders, consents and deadlines show up here when they need you.")} />}
         {GROUP_ORDER.map((g) => {
           const rows = items.filter((t) => t.group === g);

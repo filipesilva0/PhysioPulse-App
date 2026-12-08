@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Building2, Copy, KeyRound, Lock, Mail, Server, ShieldCheck, Ticket, UserRound } from "lucide-react";
 import { useApp } from "../lib/ctx";
-import { isTauri } from "../lib/platform";
+import { isTauri, isMac } from "../lib/platform";
+import { checkForUpdate, installUpdate, onUpdateState, updateState, type UpdateState } from "../lib/updates";
 import { api, forgetRemembered, getRemembered, getServer, isErr, setServer, setFirstRun, type Enrol, type Me, type Pending, type Remembered } from "../lib/api";
 import { Mark, Seg, CutoutSheet } from "../components/ui";
 
@@ -48,6 +49,23 @@ export default function Login({ onDone, notice }: { onDone: (me: Me, idleMinutes
     catch { await signin(); setOffline(true); if (!notice || retry) setErr(L("Não foi possível contactar o servidor. Verifique a ligação à internet.", "Can’t reach the server. Check the internet connection.")); }
   };
   useEffect(() => { start(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** A new version is offered here too (8 Dec 2026): an app that can't reach the server, or that the server refuses
+   *  as too old, can still update itself, since updates come from GitHub and not from the clinic server. */
+  const [upd, setUpd] = useState<UpdateState>(updateState());
+  useEffect(() => {
+    const off = onUpdateState(() => setUpd(updateState()));
+    if (isTauri || new URLSearchParams(location.search).has("update")) void checkForUpdate();
+    return off;
+  }, []);
+  const updateRow = upd.kind === "available" || upd.kind === "installing" ? (
+    <div className="login-update" role="status">
+      <span>{upd.kind === "installing"
+        ? L(`A instalar a versão ${upd.info.version}…${upd.pct != null ? ` ${upd.pct}%` : ""}`, `Installing version ${upd.info.version}…${upd.pct != null ? ` ${upd.pct}%` : ""}`)
+        : L(`Há uma versão nova do PhysioPulse: ${upd.info.version}`, `A new version of PhysioPulse is available: ${upd.info.version}`)}</span>
+      {upd.kind === "available" && <button type="button" className="btn sm" onClick={() => void installUpdate()}>{L("Atualizar", "Update")}</button>}
+    </div>
+  ) : null;
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setErr(""); setOffline(false);
@@ -149,9 +167,11 @@ export default function Login({ onDone, notice }: { onDone: (me: Me, idleMinutes
       {/* The paper with the pulse-hand line cut out of it; the brand teal shows through (owner, 12 Nov 2026). */}
       <CutoutSheet />
       <form className="box" noValidate onSubmit={submit} aria-busy={busy}>
-        <div className="langtop"><Seg label={L("Idioma", "Language")} value={lang} onChange={setLang} options={[["pt", "PT"], ["en", "EN"]]} /></div>
+        {/* On Windows the window buttons sit in the top-right corner, so the language switch stands just before them. */}
+        <div className={`langtop ${isTauri && !isMac ? "beside-caption" : ""}`}><Seg label={L("Idioma", "Language")} value={lang} onChange={setLang} options={[["pt", "PT"], ["en", "EN"]]} /></div>
         <Mark className="lotus" />
         {children}
+        {updateRow}
       </form>
     </div>
   );

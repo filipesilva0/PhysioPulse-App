@@ -340,3 +340,10 @@ Owner: "whisper is light, so it should just be bundled with the app, not an exte
 ## 8 Dec 2026 — iPhone app look: sage green, Entrar first
 Owner sent two reference screens (a grouped settings list, a sign-up screen in muted sage green): "use these apps JUST as examples of how i want the ios app to be. make it like that", and "Log-in sign up should be the secondary option, log in should be the first to open." → iPhone 1.1.0: sage palette, filled fields with symbols, pill main button, centred logo, grouped Definições with chevrons and trailing values; opens on Entrar, Criar conta (invite code) is the secondary path. *(Claude's calls)* the logo is the app icon's mark tinted sage; the dark mode keeps a black page with the system's dark cells; the server address is asked inside the first form, not on its own first screen. Details: DESIGN.md › The iPhone app, sage look.
 - Same day, after 1.1.0: "dark mode cant actually be pitch black man" and "lower the log in a bit... its weirdly tucked to the top" → iPhone 1.1.1: dark page #141916 with rows #1F2622; sign-in content centred vertically.
+
+## 8 Dec 2026 — the Windows app couldn't reach the server
+Owner (sign-in screen on Windows: "Não foi possível contactar o servidor"): "it might be bc it is an older app version, in which case it means the app doesnt have a cache itself or skeletons", and "the logo isnt centred at all". → App 0.24.0, server 0.27.1:
+- The app checks for updates on the sign-in screen too, so an app that can't reach the server (or that it refuses as too old) can still update.
+- The app keeps the server's other addresses (its public https address from `/status`, and addresses used before) and switches when the saved one gives no answer (Claude's call).
+- Cache: **in memory only** while signed in, never on disk (Claude's call, keeping 3 Nov "no offline mode" and the iPhone's "nothing cached on disk"); one bar says the server is out of reach. Ask the owner before ever caching patient data on disk.
+- Loading placeholders shaped like the rows they stand for; the hand in the sign-in line centred; on Windows the PT/EN switch sits before the window buttons.

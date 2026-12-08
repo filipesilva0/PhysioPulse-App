@@ -137,6 +137,20 @@ export const SIGNED_OUT = "physiopulse:signed-out";
 /** Fired after any successful change (POST/PATCH/PUT/DELETE), so open screens reload what they show. */
 export const CHANGED = "physiopulse:changed";
 
+/** Can the server be reached right now? Set by every api() call: no answer (`offline`, `timeout`) marks it
+ *  out of reach, any answer marks it back. The app shows one bar while it's out of reach (`OfflineBar`). */
+let unreachableSince: number | null = null;
+const reachSubs = new Set<() => void>();
+const setReach = (ok: boolean) => {
+  const next = ok ? null : unreachableSince ?? Date.now();
+  if (next === unreachableSince) return;
+  unreachableSince = next; reachSubs.forEach((f) => f());
+};
+export const serverUnreachableSince = () => unreachableSince;
+export const onReach = (f: () => void) => { reachSubs.add(f); return () => { reachSubs.delete(f); }; };
+/** No answer at all (as opposed to an answer that says no). */
+export const isNoAnswer = (e: unknown) => isErr(e) && e.status === 0 && (e.code === "offline" || e.code === "timeout");
+
 /** `quiet`: don't tell open screens to reload (autosave: a reload would re-open the patient file and log it again). */
 export async function api<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, opts?: { quiet?: boolean }): Promise<T> {
   try {
@@ -147,10 +161,12 @@ export async function api<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
     } else {
       r = (await mock(method, path, body)) as T;
     }
+    setReach(true);
     if (method !== "GET" && !opts?.quiet && !path.startsWith("/auth/") && path !== "/setup") setTimeout(() => window.dispatchEvent(new Event(CHANGED)), 0);
     return r;
   } catch (e) {
     const err = localise(e);
+    if (isNoAnswer(err)) setReach(false); else if (err.status) setReach(true);
     if (err.status === 401 && !path.startsWith("/auth/") && path !== "/setup") window.dispatchEvent(new Event(SIGNED_OUT));
     throw err;
   }
@@ -283,6 +299,8 @@ export const fail = (status: number, message: string, code?: string, details?: u
 
 async function mock(method: string, path: string, body: unknown): Promise<unknown> {
   await wait(350);
+  // Preview only: `window.__ppOffline = true` stands in for a clinic server that gives no answer.
+  if ((window as unknown as { __ppOffline?: boolean }).__ppOffline) fail(0, "Can’t reach the server. Check the internet connection.", "offline");
   const b = (body ?? {}) as Record<string, string>;
   const pt = document.documentElement.lang.startsWith("pt");
   const M = (p: string, e: string) => (pt ? p : e);

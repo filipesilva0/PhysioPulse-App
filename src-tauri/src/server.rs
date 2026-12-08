@@ -12,6 +12,11 @@
 //!   config folder, sent as `X-Device-Key` with every request. The owner approves each device once. While a
 //!   device waits for approval, the server's ticket is kept here (never in the UI) and swapped for a session.
 //! - Addresses on the internet must use https://; plain http only on the clinic's own network.
+//! - Other ways in (8 Dec 2026): the same server is often reachable at more than one address (the clinic
+//!   network, Tailscale, the public https:// one). The app keeps the others it has seen (the server's own public
+//!   address from `/status`, and addresses used before) and, when the saved one gives no answer at all, switches to
+//!   one that answers as the same clinic (`failover`). A connection that never opened sent nothing, so it is safe
+//!   to send again.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,12 +31,24 @@ pub struct Conn {
     pub key: Mutex<Option<String>>,
     /// The ticket of a sign-in waiting for the owner's approval.
     pub pending: Mutex<Option<String>>,
+    /// Other addresses of the same server, and the clinic's name to recognise it there (see `failover`).
+    pub alternates: Mutex<Vec<String>>,
+    pub clinic: Mutex<Option<String>>,
+    /// One switch at a time: requests that fail together wait for the first one's answer.
+    switching: tokio::sync::Mutex<()>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
     server: Option<String>,
+    /// Other addresses of the same server, most useful first (at most `MAX_ALTERNATES`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    alternates: Vec<String>,
+    /// The clinic's name as `/status` gave it: an alternate must answer with the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clinic: Option<String>,
 }
+const MAX_ALTERNATES: usize = 4;
 
 #[derive(Serialize, Debug)]
 pub struct ApiError {
@@ -208,10 +225,93 @@ pub fn load(app: &AppHandle) {
     if let Some(p) = config_path(app) {
         if let Ok(s) = std::fs::read_to_string(p) {
             if let Ok(saved) = serde_json::from_str::<Saved>(&s) {
-                *app.state::<Conn>().base.lock().unwrap() = saved.server;
+                let conn = app.state::<Conn>();
+                // Addresses people signed in at before are candidates too (only used if they answer as the same clinic).
+                let mut alts = saved.alternates;
+                for a in load_accounts(app).accounts {
+                    if Some(&a.server) != saved.server.as_ref() && !alts.contains(&a.server) { alts.push(a.server); }
+                }
+                alts.truncate(MAX_ALTERNATES);
+                *conn.alternates.lock().unwrap() = alts;
+                *conn.clinic.lock().unwrap() = saved.clinic;
+                *conn.base.lock().unwrap() = saved.server;
             }
         }
     }
+}
+
+/// Writes the server address, its alternates and the clinic's name to `server.json`.
+fn save_conn(app: &AppHandle, conn: &Conn) {
+    let saved = Saved {
+        server: conn.base.lock().unwrap().clone(),
+        alternates: conn.alternates.lock().unwrap().clone(),
+        clinic: conn.clinic.lock().unwrap().clone(),
+    };
+    if let Some(p) = config_path(app) {
+        let _ = std::fs::create_dir_all(p.parent().unwrap());
+        let _ = std::fs::write(p, serde_json::to_string(&saved).unwrap());
+    }
+}
+
+/// After `/status` answered at `base`: keep the clinic's name, and the server's public address as an alternate.
+/// Returns true when something new was learned (then `server.json` is written).
+fn learn(conn: &Conn, base: &str, status: &Value) -> bool {
+    let mut changed = false;
+    if let Some(name) = status.get("clinic").and_then(|c| c.as_str()) {
+        let mut c = conn.clinic.lock().unwrap();
+        if c.as_deref() != Some(name) { *c = Some(name.to_string()); changed = true; }
+    }
+    if let Some(addr) = status.get("address").and_then(|a| a.as_str()).and_then(|a| normalise(a).ok()) {
+        let mut alts = conn.alternates.lock().unwrap();
+        if addr != base && addr.starts_with("https://") && alts.first() != Some(&addr) {
+            alts.retain(|a| a != &addr);
+            alts.insert(0, addr); // the public address works from anywhere: try it first
+            alts.truncate(MAX_ALTERNATES);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Is `status` (from another address) the same clinic as the one this app is connected to?
+fn same_clinic(known: Option<&str>, status: &Value) -> bool {
+    status.get("setup_needed").and_then(|v| v.as_bool()) == Some(false)
+        && matches!((known, status.get("clinic").and_then(|c| c.as_str())), (Some(a), Some(b)) if a == b)
+}
+
+/// The saved address gave no answer: try the alternates, and switch to the first that answers as the same clinic.
+/// The old address becomes an alternate (it may work again, e.g. back on the clinic's network), and the people
+/// remembered on this computer move with the server (their trusted-device tokens are the server's, not the address's).
+/// Returns the address to use now, or None when nothing answered.
+async fn failover(app: &AppHandle, conn: &Conn, tried: &str) -> Option<String> {
+    let _one = conn.switching.lock().await;
+    let base = conn.base.lock().unwrap().clone()?;
+    if base != tried { return Some(base); } // another request already switched
+    let known = conn.clinic.lock().unwrap().clone();
+    known.as_ref()?;
+    let alts = conn.alternates.lock().unwrap().clone();
+    let quick = reqwest::Client::builder().connect_timeout(Duration::from_secs(4)).timeout(Duration::from_secs(8)).build().ok()?;
+    for alt in alts.into_iter().filter(|a| a != &base && normalise(a).ok().as_deref() == Some(a.as_str())) {
+        let Ok(res) = quick.get(format!("{alt}/api/status")).send().await else { continue };
+        let Ok(status) = res.json::<Value>().await else { continue };
+        if !same_clinic(known.as_deref(), &status) { continue; }
+        {
+            let mut a = conn.alternates.lock().unwrap();
+            a.retain(|x| x != &alt && x != &base);
+            a.push(base.clone());
+            a.truncate(MAX_ALTERNATES);
+        }
+        *conn.base.lock().unwrap() = Some(alt.clone());
+        learn(conn, &alt, &status);
+        save_conn(app, conn);
+        let mut all = load_accounts(app);
+        if all.accounts.iter().any(|a| a.server == base) {
+            for a in all.accounts.iter_mut().filter(|a| a.server == base) { a.server = alt.clone(); }
+            save_accounts(app, &all);
+        }
+        return Some(alt);
+    }
+    None
 }
 
 fn client() -> reqwest::Client {
@@ -335,11 +435,21 @@ pub async fn set_server(app: AppHandle, conn: State<'_, Conn>, url: String) -> R
     if status.get("setup_needed").is_none() {
         return Err(local("not_physiopulse", "That address isn’t a PhysioPulse server."));
     }
-    *conn.base.lock().unwrap() = Some(base.clone());
-    if let Some(p) = config_path(&app) {
-        let _ = std::fs::create_dir_all(p.parent().unwrap());
-        let _ = std::fs::write(p, serde_json::to_string(&Saved { server: Some(base) }).unwrap());
+    let old = conn.base.lock().unwrap().replace(base.clone());
+    {
+        // The same clinic at a new address: the old one stays as a way in. Another clinic: start afresh.
+        // (A clinic not known yet keeps the old address too: `failover` only ever uses one that answers as this clinic.)
+        let known = conn.clinic.lock().unwrap().clone();
+        let other = known.is_some() && !same_clinic(known.as_deref(), &status);
+        let mut alts = conn.alternates.lock().unwrap();
+        if other { alts.clear(); }
+        alts.retain(|a| a != &base);
+        if let Some(o) = old.filter(|o| !other && o != &base) { alts.insert(0, o); }
+        alts.truncate(MAX_ALTERNATES);
     }
+    *conn.clinic.lock().unwrap() = None;
+    learn(&conn, &base, &status);
+    save_conn(&app, &conn);
     Ok(status)
 }
 
@@ -349,24 +459,32 @@ pub async fn api(app: AppHandle, conn: State<'_, Conn>, method: String, path: St
     if !path.starts_with('/') || path.contains("..") || path.contains("://") {
         return Err(local("invalid", "Invalid request."));
     }
-    let base = conn.base.lock().unwrap().clone().ok_or_else(|| local("no_server", "No server set up yet."))?;
-    let url = format!("{base}/api{path}");
+    let mut base = conn.base.lock().unwrap().clone().ok_or_else(|| local("no_server", "No server set up yet."))?;
+    if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(local("invalid", "Invalid request."));
+    }
     let ai = timeout_for(&method, &path) > Duration::from_secs(120);
     let c = client_for(timeout_for(&method, &path));
-    let mut req = match method.as_str() {
-        "GET" => c.get(&url),
-        "POST" => c.post(&url),
-        "PUT" => c.put(&url),
-        "PATCH" => c.patch(&url),
-        "DELETE" => c.delete(&url),
-        _ => return Err(local("invalid", "Invalid request.")),
+    let build = |base: &str, body: &Option<Value>| {
+        let url = format!("{base}/api{path}");
+        let mut req = match method.as_str() {
+            "GET" => c.get(&url),
+            "POST" => c.post(&url),
+            "PUT" => c.put(&url),
+            "PATCH" => c.patch(&url),
+            _ => c.delete(&url),
+        };
+        req = device_headers(&conn, req);
+        // The server answers its error messages in the app's language (audit M13).
+        req = req.header("Accept-Language", if lang.as_deref() == Some("en") { "en" } else { "pt-PT" });
+        if let Some(t) = conn.token.lock().unwrap().clone() {
+            req = req.bearer_auth(t);
+        }
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        req
     };
-    req = device_headers(&conn, req);
-    // The server answers its error messages in the app's language (audit M13).
-    req = req.header("Accept-Language", if lang.as_deref() == Some("en") { "en" } else { "pt-PT" });
-    if let Some(t) = conn.token.lock().unwrap().clone() {
-        req = req.bearer_auth(t);
-    }
     // Sign-in on a trusted computer: add the device token (the UI never has it). After the code: ask to trust.
     let mut body = body;
     let login_email = if path == "/auth/login" { body.as_ref().and_then(|b| b.get("email")).and_then(|e| e.as_str()).map(str::to_string) } else { None };
@@ -393,10 +511,15 @@ pub async fn api(app: AppHandle, conn: State<'_, Conn>, method: String, path: St
     if path == "/auth/login" {
         *conn.pending.lock().unwrap() = None;
     }
-    if let Some(b) = body {
-        req = req.json(&b);
-    }
-    let res = req.send().await.map_err(|e| send_error(e, ai))?;
+    let res = match build(&base, &body).send().await {
+        Ok(r) => r,
+        // No connection was ever made, so nothing was sent: try the server's other addresses, then send again.
+        Err(e) if e.is_connect() => match failover(&app, &conn, &base).await {
+            Some(alt) => { base = alt; build(&base, &body).send().await.map_err(|e| send_error(e, ai))? }
+            None => return Err(send_error(e, ai)),
+        },
+        Err(e) => return Err(send_error(e, ai)),
+    };
     let status = res.status().as_u16();
     let mut json: Value = res.json().await.unwrap_or(Value::Null);
     if status >= 400 {
@@ -412,6 +535,9 @@ pub async fn api(app: AppHandle, conn: State<'_, Conn>, method: String, path: St
             *conn.pending.lock().unwrap() = None;
         }
         return Err(ApiError { status, message, code, details });
+    }
+    if path == "/status" && learn(&conn, &base, &json) {
+        save_conn(&app, &conn);
     }
     // Keep the session token and the device token in Rust; the UI only gets the person and settings.
     if let Some(obj) = json.as_object_mut() {
@@ -589,6 +715,26 @@ mod tests {
         assert!(normalise("http://8.8.8.8:8080").is_err());
         assert!(normalise("ftp://x").is_err());
         assert!(normalise("").is_err());
+    }
+    #[test]
+    fn learns_the_public_address_and_recognises_the_clinic() {
+        let conn = Conn::default();
+        let st = serde_json::json!({ "setup_needed": false, "clinic": "Fisio Lda", "address": "https://clinica.duckdns.org/" });
+        assert!(learn(&conn, "http://100.68.180.126:8095", &st));
+        assert_eq!(*conn.alternates.lock().unwrap(), vec!["https://clinica.duckdns.org".to_string()]);
+        assert_eq!(conn.clinic.lock().unwrap().as_deref(), Some("Fisio Lda"));
+        assert!(!learn(&conn, "http://100.68.180.126:8095", &st), "nothing new the second time");
+        // Its own address, or plain http on the internet, is never an alternate.
+        let c2 = Conn::default();
+        learn(&c2, "https://clinica.duckdns.org", &st);
+        assert!(c2.alternates.lock().unwrap().is_empty());
+        learn(&c2, "x", &serde_json::json!({ "address": "http://8.8.8.8" }));
+        assert!(c2.alternates.lock().unwrap().is_empty());
+        // Only the same clinic, already set up, counts.
+        assert!(same_clinic(Some("Fisio Lda"), &st));
+        assert!(!same_clinic(Some("Outra"), &st));
+        assert!(!same_clinic(None, &st));
+        assert!(!same_clinic(Some("Fisio Lda"), &serde_json::json!({ "setup_needed": true, "clinic": "Fisio Lda" })));
     }
     #[test]
     fn device_key_is_made_once() {

@@ -14,13 +14,25 @@ pub(crate) fn clean_email(e: &str) -> String {
 }
 
 #[derive(Serialize)]
-pub struct Status { setup_needed: bool, clinic: Option<String>, version: &'static str }
+pub struct Status {
+    setup_needed: bool, clinic: Option<String>, version: &'static str,
+    /// The clinic's public HTTPS address (`PUBLIC_URL`), already public in DNS. The apps keep it as a second way in,
+    /// for when the address they were set up with stops answering (e.g. a Tailscale or clinic-network address).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
+}
 
 /// Public: lets the app show "Set up the clinic" on first run.
 pub async fn status(State(s): State<AppState>) -> ApiResult<Json<Status>> {
     let n: (i64,) = sqlx::query_as("SELECT count(*) FROM staff").fetch_one(&s.pool).await?;
     let clinic: Option<(String,)> = sqlx::query_as("SELECT name FROM clinic WHERE id = 1").fetch_optional(&s.pool).await?;
-    Ok(Json(Status { setup_needed: n.0 == 0, clinic: clinic.map(|c| c.0), version: env!("CARGO_PKG_VERSION") }))
+    Ok(Json(Status { setup_needed: n.0 == 0, clinic: clinic.map(|c| c.0), version: env!("CARGO_PKG_VERSION"), address: public_address() }))
+}
+
+/// `PUBLIC_ADDRESS` when it's a real https:// address (docker-compose passes `PUBLIC_URL` through).
+pub(crate) fn public_address() -> Option<String> {
+    std::env::var("PUBLIC_ADDRESS").ok().map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| v.starts_with("https://") && v.len() <= 200 && !v.contains(char::is_whitespace))
 }
 
 /// Two-step setup the app shows as a QR code. The secret is also returned for typing in by hand.

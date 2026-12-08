@@ -15,7 +15,7 @@ import {
   type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
 } from "../lib/data";
 import { Layout, Toolbar } from "../components/Layout";
-import { Avatar, Badge, Empty, Field, Head, Seg, Sheet, Sparkline } from "../components/ui";
+import { Avatar, Badge, Empty, Field, Head, Seg, Sheet, SkelRows, Sparkline } from "../components/ui";
 import { AddDocuments, DocIcon, DocumentDetails, DocumentViewer } from "../components/DocSheets";
 import { NewAppointment, NewPatient, PatientDetails, RecordPayment, AccessLog, AddPrescription } from "../components/Sheets";
 import { RecordTest, TestHistory } from "../components/TestForms";
@@ -86,7 +86,7 @@ export default function Patients() {
                 <label className="search"><Search /><input placeholder={L("Nome, n.º, telefone ou NIF", "Name, number, phone or NIF")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={L("Procurar utentes", "Search patients")} /></label>
               </div>
               {list.error && <p className="err">{list.error}</p>}
-              {!list.data && <div className="skel" style={{ height: 160 }} />}
+              {!list.data && !list.error && <SkelRows n={6} label={L("A carregar utentes…", "Loading patients…")} />}
               {list.data && rows.length === 0 && <p className="small muted">{dq ? L(`Nenhum utente encontrado para “${dq}”.`, `No patients found for “${dq}”.`) : L("Ninguém com marcação.", "No one is booked.")}</p>}
               {rows.length > 0 && (
                 <div className="rows plist">

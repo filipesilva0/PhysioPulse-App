@@ -616,6 +616,10 @@ button.lrow:hover { background: var(--hover); }
 .login > .box { position: relative; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; width: min(400px, 100%); padding: 0 0 32px; border-radius: 0; }
 .login > .box .lotus { display: none; }
 .login > .box .langtop { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px); right: 18px; }
+/* Windows: three 46 px caption buttons fill the top-right corner of the 46 px bar; centre the switch on that bar, before them. */
+.login > .box .langtop.beside-caption { top: 6px; right: calc(3 * 46px + 12px); margin: 0; z-index: 31; }
+/* A new version, offered on the sign-in screen (it updates from GitHub, so it works with the server out of reach). */
+.login-update { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 22px; padding-top: 16px; border-top: .5px solid var(--line2); font-size: var(--fs-sub); color: var(--text2); text-align: center; }
 .login > .box h1 { text-align: center; font-size: var(--fs-title); line-height: 34px; font-weight: 700; letter-spacing: -.02em; }
 .login > .box .tagline { text-align: center; font-size: var(--fs-head); margin-bottom: 26px; }
 .login > .box .ifield { height: 50px; font-size: var(--fs-head); }
@@ -1408,3 +1412,15 @@ fieldset.radios legend { font-size: var(--fs-sub); color: var(--text2); margin-b
 .meta-line dd .linkbtn { margin-left: 6px; }
 .plist .plan-tag { color: var(--text2); font-size: var(--fs-cap); }
 .plist .nx .nx-ic { vertical-align: -1px; margin-right: 5px; color: var(--text3); }
+
+/* ── 8 Dec 2026: the clinic server out of reach. One quiet bar pinned at the top of the page (not a modal: the page
+   under it stays readable), and row-shaped placeholders while a list loads. ── */
+.offline-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; margin: 0 auto; max-width: 760px; padding: 8px 10px 8px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--warn, #b26b00) 10%, var(--raise)); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--warn, #b26b00) 35%, transparent), var(--shadow-1); font-size: var(--fs-sub); color: var(--text2); }
+.offline-bar > svg { flex: none; width: 16px; height: 16px; color: var(--warn, #b26b00); }
+.offline-bar .ob-text { flex: 1; min-width: 0; line-height: 1.4; }
+.offline-bar .ob-text b { color: var(--text); font-weight: 600; }
+.main > .offline-bar { margin: 12px auto 0; width: calc(100% - 48px); }
+.skel-rows { display: flex; flex-direction: column; margin-top: 18px; }
+.skel-row { display: grid; grid-template-columns: 52px 1fr 120px; gap: 16px; align-items: center; height: 44px; border-bottom: .5px solid var(--line); }
+.skel-row .skel { margin: 0; height: 11px; }
+.skel-row .skel.short { width: 70%; }

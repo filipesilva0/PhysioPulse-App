@@ -7,7 +7,7 @@ import {
   type Appointment, type BookingRequest, type Overlap, type RequestSlot, type RequestSuggestion, type Therapist, type Waiting,
 } from "../lib/data";
 import { Layout, SubItem, Toolbar } from "../components/Layout";
-import { Badge, DayStrip, Empty, Head, Seg, Sheet } from "../components/ui";
+import { Badge, DayStrip, Empty, Head, Seg, Sheet, SkelRows } from "../components/ui";
 import { AddAttendee, AddWaitlist, CancelAppointment, EditAppointment, NewAppointment, NewRequest } from "../components/Sheets";
 import { apptItems, openMenu, setStatus } from "../components/menus";
 import { TimeGrid, hNum, type GridCol } from "../components/TimeGrid";
@@ -217,7 +217,7 @@ export default function Schedule() {
         <div className="wrap foco">
           <div className="foco-head"><h1><CalendarDays className="foco-ic" aria-hidden="true" />{L("Agenda", "Schedule")}</h1></div>
           <p className="foco-sub">{error ? <span className="err">{error}</span> : !list ? L("A carregar…", "Loading…") : L(`Próximos dias · ${n} marcações nas próximas duas semanas`, `Coming days · ${n} appointments in the next two weeks`)}</p>
-          {!list && !error && <div className="skel" style={{ height: 200, marginTop: 20 }} />}
+          {!list && !error && <SkelRows n={6} label={L("A carregar a agenda…", "Loading the schedule…")} />}
           {list && <AgendaList days={Array.from({ length: LIST_DAYS }, (_, i) => addDays(today0, i))} appts={shown} ths={(ths ?? []).filter((t) => !hidden.includes(t.id))} openOf={openOf}
             title={title} color={color} onPick={pick} onBook={book} />}
         </div>

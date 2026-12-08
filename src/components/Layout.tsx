@@ -1,6 +1,39 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { WifiOff } from "lucide-react";
+import { api, CHANGED, onReach, serverUnreachableSince } from "../lib/api";
+import { useApp } from "../lib/ctx";
+import { hm } from "../lib/data";
+
+/** One quiet bar at the top of the page while the clinic server gives no answer (8 Dec 2026). Pages keep showing what
+ *  they last loaded; the app asks again every 15 s, and refreshes every page as soon as the server answers. */
+export function OfflineBar() {
+  const { L } = useApp();
+  const [since, setSince] = useState(serverUnreachableSince());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => onReach(() => {
+    const was = since; const now = serverUnreachableSince();
+    setSince(now);
+    if (was && !now) window.dispatchEvent(new Event(CHANGED));
+  }), [since]);
+  const retry = () => { setBusy(true); api("GET", "/status").catch(() => {}).finally(() => setBusy(false)); };
+  useEffect(() => {
+    if (!since) return;
+    const t = window.setInterval(() => { api("GET", "/status").catch(() => {}); }, 15_000);
+    return () => window.clearInterval(t);
+  }, [since]);
+  if (!since) return null;
+  return (
+    <div className="offline-bar" role="status">
+      <WifiOff aria-hidden="true" />
+      <span className="ob-text"><b>{L("Sem ligação ao servidor da clínica", "Can’t reach the clinic server")}</b>
+        {L(` · desde as ${hm(new Date(since).toISOString())}. Está a ver o que já estava carregado; as alterações não são guardadas até a ligação voltar.`,
+          ` · since ${hm(new Date(since).toISOString())}. You’re seeing what was already loaded; changes aren’t saved until the connection is back.`)}</span>
+      <button className="btn sm" disabled={busy} onClick={retry}>{busy ? L("A tentar…", "Trying…") : L("Tentar de novo", "Try Again")}</button>
+    </div>
+  );
+}
 
 /** The assistant panel, when open, takes the trailing side of the content panel. */
 export const AssistSlot = createContext<ReactNode | null>(null);
@@ -37,7 +70,7 @@ export function Layout({ sub, children, label }: { sub?: ReactNode; children: Re
     <div className={`panel ${inline ? "has-side" : ""} ${assist ? "has-assist" : ""}`}>
       {sub && slot && createPortal(<nav aria-label={label}>{sub}</nav>, slot)}
       {inline && <aside className="side" aria-label={label}><nav className="side-card">{sub}</nav></aside>}
-      <main className="main" id="main">{children}</main>
+      <main className="main" id="main"><OfflineBar />{children}</main>
       {assist && <aside className="assist-pane" aria-label="Assistant">{assist}</aside>}
     </div>
   );
