@@ -1,16 +1,16 @@
 /* PhysioPulse public website — the apps' look (8 Dec 2026, owner: "looks more like the apps, and less ai").
    Structure from the Mac app's Foco style (claude/DESIGN.md › Foco): one centred column, a big bold title with one
    grey line under it, section headings in the accent over a hairline, plain rows, and one raised group per page at
-   most. Colours from the iPhone app (ios/PhysioPulse/Core/Theme.swift): a muted sage green as the only accent,
-   ink-green text, rounded filled fields, pill buttons. The system font, as in both apps. No gradients, glass,
+   most. Colours shared with every app (owner, 8 Dec 2026: "everything has to be concordant"): the Mac's Foco green as
+   the only accent, graphite in dark mode; from the iPhone app: rounded filled fields, pill buttons. The system font, as in both apps. No gradients, glass,
    illustrations, colour blocks or shadows. Older patients on phones: 18 px body, 44 px+ targets, WCAG 2.1 AA.
    Light, and dark from the system. */
 
 :root {
-  --bg: #FFFFFF; --group: #F4F4EF; --fill: #ECEFE8; --fill2: #E2E8DF;
-  --text: #26342A; --text2: #56635A; --text3: #66726A;
-  --line: rgba(38, 52, 42, .13); --line2: rgba(38, 52, 42, .22);
-  --a: #55765A; --a-hover: #48674D; --a-text: #4A6A4F; --on-a: #FFFFFF; --a-soft: #E6EEE5;
+  --bg: #FFFFFF; --group: #F5F5F7; --fill: #EDEDF0; --fill2: #E3E3E7;
+  --text: #1D1D1F; --text2: #5E5E63; --text3: #6B6B70;
+  --line: rgba(0, 0, 0, .1); --line2: rgba(0, 0, 0, .18);
+  --a: #1E7F4E; --a-hover: #186A41; --a-text: #1A7346; --on-a: #FFFFFF; --a-soft: #E3F1E8;
   --bad: #B3261E; --bad-soft: #FBEDEB; --today: #C4302B;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
   --col: 760px;
@@ -21,7 +21,7 @@
     --bg: #1E1E1F; --group: #2A2A2C; --fill: #323234; --fill2: #3A3A3C;
     --text: #ECECEC; --text2: #B4B4B8; --text3: #9A9A9E;
     --line: rgba(255, 255, 255, .11); --line2: rgba(255, 255, 255, .19);
-    --a: #9CC2A0; --a-hover: #AECFB1; --a-text: #A8CBAB; --on-a: #12201A; --a-soft: #2B3A2E;
+    --a: #4FD18B; --a-hover: #6BDA9E; --a-text: #4FD18B; --on-a: #06210F; --a-soft: #233A2C;
     --bad: #FF8A80; --bad-soft: #2C1A18; --today: #FF6B63;
     color-scheme: dark;
   }
