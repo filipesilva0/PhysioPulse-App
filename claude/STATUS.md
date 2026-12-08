@@ -1,3 +1,6 @@
+## 2026-12-08 — Website dark mode is graphite (website 0.3.1)
+Owner disliked the green-tinted dark (#141916) and picked graphite like the Mac app from three options (DECISIONS 8 Dec). `site.css` dark: page #1E1E1F, rows #2A2A2C, fields #323234, neutral hairlines; sage accent unchanged. Installer `server-installers/install-physiopulse-0.27.0-website-0.3.1.sh`. The iPhone thread was told the same values.
+
 ## 2026-12-08 — Windows app can't reach the server (app 0.24.0, server 0.27.1)
 Owner on the Windows PC: "Não foi possível contactar o servidor", while the iPhone reaches it. Not confirmed on the PC (it was offline for Claude); the likely cause is an old saved address (Tailscale `100.68.180.126:8095` from Nov) with Tailscale off on that PC. Workaround: Mudar de servidor… → `physiopulse-clinica.duckdns.org` (or `192.168.1.64:8095` on the clinic Wi-Fi). An outdated app gets "Atualize a aplicação", not this message. Old apps only checked for updates after sign-in, so they couldn't update while the server was out of reach.
 - Sign-in screen: update check at launch, "Há uma versão nova… Atualizar" under the form (works without the server: updates come from GitHub).

@@ -18,10 +18,10 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141916; --group: #1F2622; --fill: #27302A; --fill2: #2F3932;
-    --text: #E6EDE6; --text2: #AEB9B0; --text3: #9AA69D;
-    --line: rgba(230, 237, 230, .12); --line2: rgba(230, 237, 230, .2);
-    --a: #9CC2A0; --a-hover: #AECFB1; --a-text: #A8CBAB; --on-a: #12201A; --a-soft: #233026;
+    --bg: #1E1E1F; --group: #2A2A2C; --fill: #323234; --fill2: #3A3A3C;
+    --text: #ECECEC; --text2: #B4B4B8; --text3: #9A9A9E;
+    --line: rgba(255, 255, 255, .11); --line2: rgba(255, 255, 255, .19);
+    --a: #9CC2A0; --a-hover: #AECFB1; --a-text: #A8CBAB; --on-a: #12201A; --a-soft: #2B3A2E;
     --bad: #FF8A80; --bad-soft: #2C1A18; --today: #FF6B63;
     color-scheme: dark;
   }
@@ -179,7 +179,7 @@ input[type=radio], input[type=checkbox] { width: 22px; height: 22px; margin: 0; 
 .chip { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 8px 20px; min-height: 44px; min-width: 96px; border-radius: 9px; cursor: pointer; font-weight: 500; color: var(--text2); }
 .chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .chip:has(input:checked) { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-@media (prefers-color-scheme: dark) { .chip:has(input:checked) { background: #3A453D; } }
+@media (prefers-color-scheme: dark) { .chip:has(input:checked) { background: #48484A; } }
 .chip:has(input:focus-visible) { outline: 3px solid var(--a); outline-offset: 1px; }
 .check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
