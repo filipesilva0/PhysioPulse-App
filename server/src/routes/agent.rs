@@ -996,14 +996,17 @@ pub async fn ask(s: &AppState, a: &Auth, headers: &HeaderMap, r: AskReq) -> ApiR
 // except the tool calls it is asked to run.
 
 #[derive(serde::Deserialize)]
-pub struct BriefReq { lang: Option<String> }
+pub struct BriefReq { lang: Option<String>, #[serde(default)] warm: bool }
 
 /// The brief and the tools for this person, for the model on their computer.
 pub async fn device_brief(s: &AppState, a: &Auth, headers: &HeaderMap, r: BriefReq) -> ApiResult<Json<Value>> {
     let en = r.lang.as_deref() == Some("en");
     let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
     let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
-    auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, "on this computer").await;
+    // A warm-up (the app reading the brief ahead, when the assistant opens) isn't a question.
+    if !r.warm {
+        auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, "on this computer").await;
+    }
     Ok(Json(json!({ "system": brief(&x).await?, "tools": tools(a), "max_rounds": MAX_ROUNDS })))
 }
 

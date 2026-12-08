@@ -30,8 +30,10 @@ const MAX_SAMPLES: usize = 16_000 * 600;
 /// Words that set the spelling (pt-PT, not pt-BR) and the clinic's vocabulary for the speech model.
 const PROMPT_PT: &str = "Consulta de fisioterapia, em português de Portugal. Utente, fisioterapeuta, sessão, joelho, ombro, coluna lombar, cervical, tornozelo, entorse, tendinite, ligamento, alongamentos, exercícios, dor.";
 const PROMPT_EN: &str = "Physiotherapy appointment. Patient, physiotherapist, session, knee, shoulder, lower back, neck, ankle sprain, tendinitis, ligament, stretches, exercises, pain.";
-/// Context size: a long conversation, a pasted letter. More costs RAM (the KV cache) for little gain here.
-const N_CTX: i32 = 8192;
+/// Context size: the assistant's brief and tools (about 10 K tokens) plus what it looks up and the answer (8 Dec 2026:
+/// the assistant on this computer reads the clinic's data). Gemma 4 keeps most layers on a sliding window, so this
+/// costs a few hundred MB, not gigabytes.
+const N_CTX: i32 = 24576;
 /// Let a model go after this long unused.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 
@@ -391,6 +393,74 @@ pub async fn local_chat(app: AppHandle, local: State<'_, Local>, messages: Vec<M
     .map_err(|_| ApiError::local("failed", "The on-device AI couldn't answer. Try again."))?
 }
 
+#[derive(Serialize)]
+pub struct ToolReply {
+    content: String,
+    /// `[{"name", "arguments"}]`, arguments as JSON text.
+    tool_calls: serde_json::Value,
+    tokens: i64,
+    model: String,
+    seconds: f32,
+    stopped: bool,
+}
+
+/// One turn of the assistant on this computer, with tools (src/lib/deviceAssistant.ts runs the loop; each tool runs on
+/// the clinic server as this person). `messages` and `tools` are in OpenAI's format. The text part streams to
+/// `on_piece`; the tool calls come back at the end.
+#[tauri::command]
+pub async fn local_chat_tools(app: AppHandle, local: State<'_, Local>, messages: serde_json::Value, tools: serde_json::Value, max_tokens: Option<i32>, on_piece: Channel<String>) -> Result<ToolReply, ApiError> {
+    if !ffi::BUILT {
+        return Err(unavailable());
+    }
+    let n = messages.as_array().map(|a| a.len()).unwrap_or(0);
+    if n == 0 || n > 120 || messages.to_string().len() > 400_000 || !(tools.is_array() || tools.is_null()) {
+        return Err(ApiError::local("invalid", "Invalid request."));
+    }
+    let dir = models_dir(&app).ok_or_else(unavailable)?;
+    let path = find_chat_model(&dir, &load_conf(&app)).ok_or_else(|| ApiError::local("no_model", "No chat model on this computer yet."))?;
+    let inner = local.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Waits for a warm-up still reading the brief (the question then starts where it left off).
+        let mut slot = inner.chat.lock().map_err(|_| ApiError::local("failed", "The on-device AI couldn't answer. Try again."))?;
+        if slot.as_ref().is_some_and(|l| l.key != path) {
+            *slot = None;
+        }
+        if slot.is_none() {
+            let handle = ffi::Chat::open(&path, N_CTX).map_err(|_| ApiError::local("load_failed", "The chat model couldn't be loaded (not enough free memory?)."))?;
+            *slot = Some(Loaded { key: path.clone(), handle, used: Instant::now() });
+        }
+        let loaded = slot.as_mut().unwrap();
+        loaded.used = Instant::now();
+        inner.stop.store(false, Ordering::SeqCst);
+        let started = Instant::now();
+        let max_tokens = max_tokens.unwrap_or(1500).clamp(1, 1500);
+        let tools_text = if tools.is_null() { String::new() } else { tools.to_string() };
+        let result = loaded.handle.reply_json(&messages.to_string(), &tools_text, max_tokens, 0.2, |piece| {
+            let _ = on_piece.send(piece.to_string());
+            !inner.stop.load(Ordering::SeqCst)
+        });
+        loaded.used = Instant::now();
+        let model = loaded.handle.name();
+        match result {
+            Ok(json) => {
+                let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                Ok(ToolReply {
+                    content: v["content"].as_str().unwrap_or_default().to_string(),
+                    tool_calls: if v["tool_calls"].is_array() { v["tool_calls"].clone() } else { serde_json::json!([]) },
+                    tokens: v["tokens"].as_i64().unwrap_or(0),
+                    model,
+                    seconds: started.elapsed().as_secs_f32(),
+                    stopped: inner.stop.load(Ordering::SeqCst),
+                })
+            }
+            Err(-2) => Err(ApiError::local("too_long", "The conversation is too long. Start a new one.")),
+            Err(_) => Err(ApiError::local("failed", "The on-device AI couldn't answer. Try again.")),
+        }
+    })
+    .await
+    .map_err(|_| ApiError::local("failed", "The on-device AI couldn't answer. Try again."))?
+}
+
 /// Stops the transcription running now.
 #[tauri::command]
 pub fn local_transcribe_stop(local: State<'_, Local>) {
@@ -465,6 +535,7 @@ mod ffi {
     extern "C" {
         fn pp_chat_open(model_path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, err: *mut c_char, err_len: usize) -> *mut PpChat;
         fn pp_chat_reply(chat: *mut PpChat, msgs: *const PpMsg, n: usize, max_tokens: c_int, temperature: f32, cb: Option<PieceCb>, user: *mut c_void, err: *mut c_char, err_len: usize) -> c_int;
+        fn pp_chat_reply_json(chat: *mut PpChat, messages_json: *const c_char, tools_json: *const c_char, max_tokens: c_int, temperature: f32, cb: Option<PieceCb>, user: *mut c_void, rc: *mut c_int, err: *mut c_char, err_len: usize) -> *mut c_char;
         fn pp_chat_model_name(chat: *const PpChat) -> *const c_char;
         fn pp_chat_close(chat: *mut PpChat);
         fn pp_stt_open(model_path: *const c_char, err: *mut c_char, err_len: usize) -> *mut PpStt;
@@ -516,6 +587,32 @@ mod ffi {
             let mut err = [0 as c_char; 512];
             let rc = unsafe { pp_chat_reply(self.0, raw.as_ptr(), raw.len(), max_tokens, temperature, Some(trampoline), user, err.as_mut_ptr(), err.len()) };
             if rc >= 0 { Ok(rc) } else { Err(rc) }
+        }
+    }
+
+    impl Chat {
+        /// With tools: the conversation and tools as OpenAI JSON. Ok(the answer as JSON) or Err(-2 doesn't fit / -1).
+        pub fn reply_json(&mut self, messages: &str, tools: &str, max_tokens: i32, temperature: f32, mut on_piece: impl FnMut(&str) -> bool) -> Result<String, i32> {
+            extern "C" fn trampoline(piece: *const c_char, user: *mut c_void) -> c_int {
+                let f = unsafe { &mut *(user as *mut &mut dyn FnMut(&str) -> bool) };
+                let s = unsafe { CStr::from_ptr(piece) }.to_string_lossy();
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&s))) {
+                    Ok(true) => 1,
+                    _ => 0,
+                }
+            }
+            let (m, t) = (ctext(messages), ctext(tools));
+            let mut f: &mut dyn FnMut(&str) -> bool = &mut on_piece;
+            let user = &mut f as *mut &mut dyn FnMut(&str) -> bool as *mut c_void;
+            let mut err = [0 as c_char; 512];
+            let mut rc: c_int = -1;
+            let out = unsafe { pp_chat_reply_json(self.0, m.as_ptr(), t.as_ptr(), max_tokens, temperature, Some(trampoline), user, &mut rc, err.as_mut_ptr(), err.len()) };
+            if out.is_null() {
+                return Err(if rc == -2 { -2 } else { -1 });
+            }
+            let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+            unsafe { pp_free(out as *mut c_void) };
+            Ok(text)
         }
     }
 
@@ -578,6 +675,7 @@ mod ffi {
         pub fn open(_: &Path, _: i32) -> Result<Self, i32> { Err(-1) }
         pub fn name(&self) -> String { String::new() }
         pub fn reply(&mut self, _: &[(&str, &str)], _: i32, _: f32, _: impl FnMut(&str) -> bool) -> Result<i32, i32> { Err(-1) }
+        pub fn reply_json(&mut self, _: &str, _: &str, _: i32, _: f32, _: impl FnMut(&str) -> bool) -> Result<String, i32> { Err(-1) }
     }
     pub struct Stt;
     impl Stt {

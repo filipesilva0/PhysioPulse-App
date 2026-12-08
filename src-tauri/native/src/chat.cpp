@@ -9,6 +9,8 @@
 #include "physiopulse_ai.h"
 
 #include "chat.h"   // llama.cpp common/chat.h
+#include "json.h"
+#include "sampling.h"
 #include "llama.h"
 
 // llama_decode is marked deprecated in favour of llama_process + llama_batch_ext, which is still changing; keep the
@@ -20,6 +22,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -149,32 +152,13 @@ std::string piece(const llama_vocab *vocab, llama_token t) {
 
 } // namespace
 
-extern "C" int pp_chat_reply(pp_chat *c, const pp_msg *msgs, size_t n, int max_tokens, float temperature,
-                             pp_piece_cb cb, void *user, char *err, size_t err_len) {
-    if (!c || !msgs || n == 0) { set_err(err, err_len, "nothing to answer"); return -1; }
-    if (max_tokens <= 0) max_tokens = 1024;
+namespace {
 
-    // 1. The prompt, in the model's own format, without its "thinking" part (Gemma 4: enable_thinking = false).
-    common_chat_templates_inputs in;
-    for (size_t i = 0; i < n; ++i) {
-        common_chat_msg m;
-        m.role = msgs[i].role ? msgs[i].role : "user";
-        m.content = msgs[i].content ? msgs[i].content : "";
-        in.messages.push_back(std::move(m));
-    }
-    in.add_generation_prompt = true;
-    in.use_jinja = true;
-    in.enable_thinking = false;
-    common_chat_params params;
-    try {
-        params = common_chat_templates_apply(c->tmpls.get(), in);
-    } catch (const std::exception &e) {
-        set_err(err, err_len, "chat template failed: %s", e.what());
-        return -1;
-    }
-
+// Puts the conversation into the context: tokenizes it (BOS only if the template didn't write one), keeps what the
+// context already holds from last time and processes only the rest. 0, or -1 failed / -2 doesn't fit.
+int load_prompt(pp_chat *c, const common_chat_prompt &prompt_in, int max_tokens, char *err, size_t err_len) {
     std::vector<llama_token> prompt;
-    const std::string full = params.prompt.str();
+    const std::string full = prompt_in.str();
     const char *bos_text = nullptr;
     const llama_token bos = llama_vocab_bos(c->vocab);
     std::string bos_piece;
@@ -186,7 +170,7 @@ extern "C" int pp_chat_reply(pp_chat *c, const pp_msg *msgs, size_t n, int max_t
     // Add a BOS only if the vocabulary wants one and the template didn't write it already.
     const bool add_bos = llama_vocab_get_add_bos(c->vocab) && !(bos_text && full.rfind(bos_text, 0) == 0);
     bool first = true;
-    for (const auto &part : params.prompt.parts) {
+    for (const auto &part : prompt_in.parts) {
         if (!tokenize(c->vocab, part.text, first && add_bos, /*parse_special*/ !part.is_input, prompt)) {
             set_err(err, err_len, "could not tokenize the conversation");
             return -1;
@@ -225,6 +209,37 @@ extern "C" int pp_chat_reply(pp_chat *c, const pp_msg *msgs, size_t n, int max_t
         }
         c->in_ctx.insert(c->in_ctx.end(), prompt.begin() + i, prompt.begin() + i + len);
     }
+
+    return 0;
+}
+
+} // namespace
+
+extern "C" int pp_chat_reply(pp_chat *c, const pp_msg *msgs, size_t n, int max_tokens, float temperature,
+                             pp_piece_cb cb, void *user, char *err, size_t err_len) {
+    if (!c || !msgs || n == 0) { set_err(err, err_len, "nothing to answer"); return -1; }
+    if (max_tokens <= 0) max_tokens = 1024;
+
+    // 1. The prompt, in the model's own format, without its "thinking" part (Gemma 4: enable_thinking = false).
+    common_chat_templates_inputs in;
+    for (size_t i = 0; i < n; ++i) {
+        common_chat_msg m;
+        m.role = msgs[i].role ? msgs[i].role : "user";
+        m.content = msgs[i].content ? msgs[i].content : "";
+        in.messages.push_back(std::move(m));
+    }
+    in.add_generation_prompt = true;
+    in.use_jinja = true;
+    in.enable_thinking = false;
+    common_chat_params params;
+    try {
+        params = common_chat_templates_apply(c->tmpls.get(), in);
+    } catch (const std::exception &e) {
+        set_err(err, err_len, "chat template failed: %s", e.what());
+        return -1;
+    }
+
+    if (int rc = load_prompt(c, params.prompt, max_tokens, err, err_len); rc < 0) return rc;
 
     // 4. Generate. Low temperature: a clinic's admin questions want facts, not flourish.
     llama_sampler *smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -292,4 +307,154 @@ extern "C" int pp_chat_reply(pp_chat *c, const pp_msg *msgs, size_t n, int max_t
     }
     llama_sampler_free(smpl);
     return rc < 0 ? rc : generated;
+}
+
+// ───────── with tools (8 Dec 2026: the assistant on this computer looks things up in the clinic's app) ─────────
+//
+// The conversation and the tools come as JSON in OpenAI's format; the model's own template writes them its way
+// (Gemma 4's native tool calls), a lazy grammar keeps a tool call well-formed once the model starts one, and
+// llama.cpp's parser turns the output back into text + tool calls. Only the text part is streamed.
+
+namespace {
+
+std::string piece_special(const llama_vocab *vocab, llama_token t) {
+    char buf[256];
+    int n = llama_token_to_piece(vocab, t, buf, sizeof buf, 0, /*special*/ true);
+    if (n < 0) {
+        std::string big(-n, '\0');
+        n = llama_token_to_piece(vocab, t, big.data(), (int32_t) big.size(), 0, true);
+        return n > 0 ? big.substr(0, n) : std::string();
+    }
+    return std::string(buf, n);
+}
+
+// The answer without an empty "thinking" block in front: Gemma 4's prompt ends with <|channel>thought<channel|>
+// (thinking off), which the parser hands back as text. Also <think></think> for other models.
+std::string visible(const std::string &s) {
+    for (auto [open, close] : {std::pair<const char *, const char *>{"<|channel>", "<channel|>"}, {"<think>", "</think>"}}) {
+        if (s.rfind(open, 0) == 0) {
+            const size_t end = s.find(close);
+            if (end == std::string::npos) return std::string();  // still inside it
+            size_t at = end + strlen(close);
+            while (at < s.size() && (s[at] == '\n' || s[at] == ' ')) ++at;
+            return s.substr(at);
+        }
+    }
+    return s;
+}
+
+char *dup(const std::string &s) {
+    char *p = (char *) malloc(s.size() + 1);
+    if (p) memcpy(p, s.c_str(), s.size() + 1);
+    return p;
+}
+
+} // namespace
+
+extern "C" char *pp_chat_reply_json(pp_chat *c, const char *messages_json, const char *tools_json, int max_tokens, float temperature,
+                                    pp_piece_cb cb, void *user, int *rc_out, char *err, size_t err_len) {
+    int dummy = 0;
+    int &rc = rc_out ? *rc_out : dummy;
+    rc = -1;
+    if (!c || !messages_json) { set_err(err, err_len, "nothing to answer"); return nullptr; }
+    if (max_tokens <= 0) max_tokens = 1024;
+
+    common_chat_templates_inputs in;
+    try {
+        in.messages = common_chat_msgs_parse_oaicompat(common_json::parse(messages_json));
+        if (tools_json && *tools_json) in.tools = common_chat_tools_parse_oaicompat(common_json::parse(tools_json));
+    } catch (const std::exception &e) {
+        set_err(err, err_len, "invalid conversation: %s", e.what());
+        return nullptr;
+    }
+    if (in.messages.empty()) { set_err(err, err_len, "nothing to answer"); return nullptr; }
+    in.add_generation_prompt = true;
+    in.use_jinja = true;
+    in.enable_thinking = false;
+    in.tool_choice = COMMON_CHAT_TOOL_CHOICE_AUTO;
+    in.parallel_tool_calls = !in.tools.empty();
+
+    std::unique_ptr<common_chat_session> session;
+    try {
+        session = std::make_unique<common_chat_session>(c->tmpls.get(), c->vocab, in);
+    } catch (const std::exception &e) {
+        set_err(err, err_len, "chat template failed: %s", e.what());
+        return nullptr;
+    }
+    if (int r = load_prompt(c, session->prompt(), max_tokens, err, err_len); r < 0) { rc = r; return nullptr; }
+
+    common_params_sampling sp;
+    sp.temp = temperature;
+    sp.top_k = 64;
+    sp.top_p = 0.95f;
+    sp.min_p = 0.05f;
+    session->apply_sampling(sp);
+    common_sampler *gs = common_sampler_init(c->model, sp);
+    if (!gs) {  // a grammar this build can't take: go on without it (the parser still reads the calls)
+        sp.grammar = {};
+        sp.grammar_lazy = false;
+        sp.grammar_triggers.clear();
+        gs = common_sampler_init(c->model, sp);
+    }
+    if (!gs) { set_err(err, err_len, "could not set up sampling"); return nullptr; }
+
+    const auto &stops = session->additional_stops();
+    std::string raw;       // everything generated, special tokens included, to spot stop strings
+    size_t sent = 0;       // bytes of the parsed text already streamed
+    int generated = 0;
+    bool stopped = false, failed = false;
+    while (generated < max_tokens && !stopped) {
+        llama_token t = common_sampler_sample(gs, c->ctx, -1);
+        common_sampler_accept(gs, t, true);
+        if (llama_vocab_is_eog(c->vocab, t)) break;
+        if ((int) c->in_ctx.size() + 1 >= c->n_ctx) break;
+        const std::string p = piece_special(c->vocab, t);
+        raw += p;
+        ++generated;
+        for (const auto &s : stops) {
+            if (!s.empty() && raw.size() >= s.size() && raw.compare(raw.size() - s.size(), s.size(), s) == 0) { stopped = true; break; }
+        }
+        if (!stopped) {
+            common_chat_input chunk;
+            chunk.append(p, t);
+            const std::string text = visible(session->feed(chunk).content);
+            // Stream the new part of the text (never the tool calls), whole characters only.
+            if (text.size() > sent) {
+                std::string out = text.substr(sent);
+                out.resize(out.size() - incomplete_utf8_tail(out));
+                if (!out.empty()) {
+                    sent += out.size();
+                    if (cb && !cb(out.c_str(), user)) stopped = true;
+                }
+            }
+        }
+        if (stopped) break;
+        llama_batch b = llama_batch_get_one(&t, 1);
+        if (llama_decode(c->ctx, b) != 0) { failed = true; set_err(err, err_len, "generation failed"); break; }
+        c->in_ctx.push_back(t);
+    }
+    common_sampler_free(gs);
+    if (failed) return nullptr;
+
+    common_chat_msg msg;
+    try {
+        msg = session->finish();
+    } catch (const std::exception &e) {
+        // Output the parser can't read: keep it as plain text.
+        msg = common_chat_msg();
+        msg.content = raw;
+    }
+    common_json out = common_json::object();
+    out["content"] = common_json::make(visible(msg.content));
+    common_json calls = common_json::array();
+    for (const auto &tc : msg.tool_calls) {
+        common_json one = common_json::object();
+        one["name"] = common_json::make(tc.name);
+        one["arguments"] = common_json::make(tc.arguments.empty() ? std::string("{}") : tc.arguments);
+        calls.push_back(one);
+    }
+    out["tool_calls"] = calls;
+    out["tokens"] = common_json::make(generated);
+    rc = generated;
+    return dup(out.dump());
 }

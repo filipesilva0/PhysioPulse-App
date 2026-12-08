@@ -43,6 +43,14 @@ PP_API pp_chat *pp_chat_open(const char *model_path, int n_ctx, int n_gpu_layers
 PP_API int pp_chat_reply(pp_chat *chat, const pp_msg *msgs, size_t n, int max_tokens, float temperature,
                   pp_piece_cb cb, void *user, char *err, size_t err_len);
 
+/* The same with tools (8 Dec 2026). `messages_json`: the conversation as a JSON array in OpenAI's chat format
+ * (system, user, assistant with "tool_calls", and "tool" results). `tools_json`: a JSON array of OpenAI function
+ * tools, or NULL/"" for none. The text part of the answer streams to `cb`. Returns JSON (free with pp_free):
+ *   {"content": "...", "tool_calls": [{"name": "...", "arguments": "{...}"}], "tokens": n}
+ * or NULL, with *rc set to -1 (failed, see err) or -2 (doesn't fit in the context). */
+PP_API char *pp_chat_reply_json(pp_chat *chat, const char *messages_json, const char *tools_json, int max_tokens, float temperature,
+                                pp_piece_cb cb, void *user, int *rc, char *err, size_t err_len);
+
 /* The model's name from its metadata ("" if none). Valid while the handle is open. */
 PP_API const char *pp_chat_model_name(const pp_chat *chat);
 

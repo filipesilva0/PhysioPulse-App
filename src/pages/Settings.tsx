@@ -20,7 +20,7 @@ import { getTheme, setTheme, type Theme } from "../lib/theme";
 import { checkForUpdate, installUpdate, onUpdateState, updateState, type UpdateState } from "../lib/updates";
 import { isRecording } from "../lib/recorder";
 import { version as APP_VERSION } from "../../package.json";
-import { chooseModelsFolder, getModel, modelName, openModelsFolder, setLocalModel, useDefaultModelsFolder, useLocalStatus, type LocalStatus, type ModelKind } from "../lib/localAi";
+import { chooseModelsFolder, getModel, modelName, openModelsFolder, setLocalModel, useDefaultModelsFolder, useLocalStatus, type ModelKind } from "../lib/localAi";
 import { isMac } from "../lib/platform";
 
 type Sec = "general" | "account" | "clinic" | "schedule" | "reminders" | "consents" | "website" | "security" | "devices" | "server" | "ai" | "invoicing" | "payments";
@@ -1055,8 +1055,8 @@ export function DeviceAi() {
       </div>
       <p className="small muted" style={{ margin: "-6px 6px 22px" }}>
         {st.engine === "metal"
-          ? L("Corre neste Mac, no chip gráfico, e nada sai do computador. Serve o assistente (Neste Mac) e o botão Ditar nas notas e no assistente. Sugeridos: Gemma 4 E4B e Whisper large-v3.", "Runs on this Mac’s graphics chip, and nothing leaves the computer. Used by the assistant (On This Mac) and the Dictate button in notes and the assistant. Suggested: Gemma 4 E4B and Whisper large-v3.")
-          : L("Corre no processador deste computador, e nada sai dele. Serve o assistente (Neste PC) e o botão Ditar nas notas e no assistente. Sugeridos: Gemma 4 E4B e Whisper large-v3 (o q5_0 é mais rápido aqui).", "Runs on this computer’s processor, and nothing leaves it. Used by the assistant (On This PC) and the Dictate button in notes and the assistant. Suggested: Gemma 4 E4B and Whisper large-v3 (q5_0 is faster here).")}
+          ? L("Corre neste Mac, no chip gráfico. Serve o assistente (Neste Mac), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Sugeridos: Gemma 4 E4B e Whisper large-v3.", "Runs on this Mac’s graphics chip. Used by the assistant (On This Mac), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. Suggested: Gemma 4 E4B and Whisper large-v3.")
+          : L("Corre no processador deste computador. Serve o assistente (Neste PC), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Sugeridos: Gemma 4 E4B e Whisper large-v3 (o q5_0 é mais rápido aqui).", "Runs on this computer’s processor. Used by the assistant (On This PC), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. Suggested: Gemma 4 E4B and Whisper large-v3 (q5_0 is faster here).")}
       </p>
     </>
   );
