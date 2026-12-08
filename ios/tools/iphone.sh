@@ -27,7 +27,12 @@ notify() { osascript -e "display notification \"$1\" with title \"PhysioPulse iP
 # As root (sudo, or a Terminal left in "sudo -i"), the Mac can't see the iPhone paired to your account, nor your
 # Apple certificate in your keychain.
 [ "$(id -u)" = 0 ] && fail "Está a correr como root. Feche este Terminal (ou escreva exit) e corra sem sudo, com a sua conta normal. / Running as root: close this Terminal (or type exit) and run it without sudo, as your normal user."
-xcode-select -p >/dev/null 2>&1 && command -v xcodebuild >/dev/null || fail "Instale o Xcode (App Store), abra-o uma vez e aceite a licença. / Install Xcode, open it once and accept the licence."
+# If the Mac points at the Command Line Tools instead of Xcode (no devicectl there), use Xcode for this run.
+if ! xcrun --find devicectl >/dev/null 2>&1; then
+  X="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)"
+  [ -n "$X" ] && export DEVELOPER_DIR="$X/Contents/Developer"
+fi
+xcrun --find devicectl >/dev/null 2>&1 && command -v xcodebuild >/dev/null || fail "Instale o Xcode (App Store), abra-o uma vez e aceite a licença. / Install Xcode, open it once and accept the licence."
 
 team_from_keychain() {
   # The team id is the OU of your "Apple Development" certificate (Xcode makes it when you add your Apple ID).
