@@ -55,6 +55,7 @@ struct TodayView: View {
             }
             .overlay { LoadState(loading: list == nil, error: list == nil ? error : nil, empty: list != nil && today.isEmpty && devices.isEmpty,
                                  emptyTitle: L("Nada marcado para hoje", "Nothing Booked Today"), emptyIcon: "calendar", retry: load) }
+            .pageBackground()
             .navigationTitle(L("Hoje", "Today"))
             .routes()
             .refreshable { await load() }

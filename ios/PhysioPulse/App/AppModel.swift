@@ -37,7 +37,15 @@ final class AppModel {
     }
 
     func start() {
-        if Demo.on { me = Demo.me; gate = .open; return }
+        if Demo.on {
+            // Screenshots: `-demoGate signin` (Entrar / Criar conta) or `-demoGate locked`; otherwise the app is open.
+            switch Demo.arg("-demoGate") {
+            case "signin": gate = .signIn
+            case "locked": user = SavedUser(name: Demo.me.name, email: Demo.me.email, server: "https://physiopulse-clinica.duckdns.org"); gate = .locked
+            default: me = Demo.me; gate = .open
+            }
+            return
+        }
         if let u = user, u.server == API.shared.base {
             Task { await unlock() }
         } else {

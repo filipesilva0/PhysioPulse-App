@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "date": "2026-12-03",
-  "notes_pt": "Primeira versão nativa: Hoje, Agenda, Utentes, notas de evolução com ditado no iPhone, gravação de sessões.",
-  "notes_en": "First native version: Today, Schedule, Patients, progress notes with on-iPhone dictation, session recording."
+  "version": "1.1.0",
+  "date": "2026-12-08",
+  "notes_pt": "Novo visual em verde-sálvia: abre em Entrar, com Criar conta (código de convite) como segunda opção; Definições em lista agrupada.",
+  "notes_en": "New sage-green look: opens on Sign In, with Create Account (invite code) as the second option; Settings as a grouped list."
 }

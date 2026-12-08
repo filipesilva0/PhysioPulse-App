@@ -85,6 +85,7 @@ struct AppointmentView: View {
                 }
             }
         }
+        .pageBackground()
         .navigationTitle(a.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: marked)
