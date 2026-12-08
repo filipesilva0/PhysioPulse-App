@@ -43,7 +43,6 @@ pub fn money(cents: i32, l: Lang) -> String {
 
 fn digits(s: &str) -> String { s.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect() }
 
-pub(crate) const MARK_PATH: &str = "M40 300 H150 C165 300 168 262 182 262 C196 262 200 338 212 338 C224 338 230.0 300 230.0 246 L230.0 178 A20.0 20.0 0 0 1 270.0 178 L270.0 236 A3.0 3.0 0 0 0 276.0 236 L276.0 132 A20.0 20.0 0 0 1 316.0 132 L316.0 236 A3.0 3.0 0 0 0 322.0 236 L322.0 150 A20.0 20.0 0 0 1 362.0 150 L362.0 236 A2.0 2.0 0 0 0 366.0 236 L366.0 196 A20.0 20.0 0 0 1 406.0 196 L406.0 250 C406.0 300 412.0 326 426.0 326 C440.0 326 440.0 274 454.0 274 C468.0 274 468.0 300 486.0 300 H600";
 /// The mark (the pulse line rising into an open hand), drawn in the text colour.
 const LOGO: &str = r##"<svg class="logo" viewBox="20 90 600 270" aria-hidden="true"><path d="M40 300 H150 C165 300 168 262 182 262 C196 262 200 338 212 338 C224 338 230.0 300 230.0 246 L230.0 178 A20.0 20.0 0 0 1 270.0 178 L270.0 236 A3.0 3.0 0 0 0 276.0 236 L276.0 132 A20.0 20.0 0 0 1 316.0 132 L316.0 236 A3.0 3.0 0 0 0 322.0 236 L322.0 150 A20.0 20.0 0 0 1 362.0 150 L362.0 236 A2.0 2.0 0 0 0 366.0 236 L366.0 196 A20.0 20.0 0 0 1 406.0 196 L406.0 250 C406.0 300 412.0 326 426.0 326 C440.0 326 440.0 274 454.0 274 C468.0 274 468.0 300 486.0 300 H600"/></svg>"##;
 
@@ -51,8 +50,8 @@ fn other(l: Lang) -> Lang { if l == Lang::Pt { Lang::En } else { Lang::Pt } }
 
 fn head(title: &str, l: Lang, page: Option<Page>, desc: &str) -> String {
     let alt = page.map(|p| format!(r#"<link rel="alternate" hreflang="pt" href="{}"><link rel="alternate" hreflang="en" href="{}">"#, href(p, Lang::Pt), href(p, Lang::En))).unwrap_or_default();
-    format!(r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}"><meta name="color-scheme" content="light dark"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css">{alt}</head>"#,
-        lang = if l == Lang::Pt { "pt-PT" } else { "en" }, title = esc(title), desc = esc(desc))
+    format!(r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}"><meta name="color-scheme" content="light dark"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css?v={ver}">{alt}</head>"#,
+        lang = if l == Lang::Pt { "pt-PT" } else { "en" }, title = esc(title), desc = esc(desc), ver = env!("CARGO_PKG_VERSION"))
 }
 
 pub(crate) fn layout(d: &Data, page: Page, l: Lang, title: &str, body: &str) -> String {
@@ -182,14 +181,14 @@ fn home(d: &Data, l: Lang) -> String {
     let price = |k: &str| visit(d, k).filter(|_| s.show_prices).map(|v| money(v.price_cents, l));
     let qs = if l == Lang::Pt { "servico" } else { "service" };
 
-    // Facts under the buttons, all from the clinic's own data.
+    // One grey line under the intro, all from the clinic's own data.
     let mut facts: Vec<String> = vec![];
     if s.opening_soon { facts.push(l.t("Abertura em breve", "Opening soon").into()); }
     if s.home_visits { facts.push(l.t("Também ao domicílio", "Home visits too").into()); }
     if let Some((dd, hh)) = hours_short(s, l).first() { facts.push(format!("{} {}", esc(dd), esc(hh))); }
     let facts = facts.join(" · ");
 
-    // The panel: the mark, then what each visit costs. On a phone it becomes the request box ("O que precisa?").
+    // The visits and their prices.
     let mut opts = vec![("assessment", l.t("Avaliação inicial", "First assessment"), l.t("Primeira vez", "First time"))];
     opts.push(("session", l.t("Sessão", "Session"), l.t("Com o mesmo fisioterapeuta", "With the same physiotherapist")));
     if s.home_visits { opts.push(("home", l.t("Ao domicílio", "Home visit"), l.t("Vamos a sua casa", "We come to your home"))); }
@@ -197,26 +196,23 @@ fn home(d: &Data, l: Lang) -> String {
         let p = price(v).map(|p| format!(r#"<em>{p}</em>"#)).unwrap_or_default();
         format!(r#"<label class="row"><input type="radio" name="{qs}" value="{v}"{}><span><b>{t}</b><small>{sub}</small></span>{p}</label>"#, if i == 0 { " checked" } else { "" })
     }).collect();
-    let panel = if s.requests_open {
-        format!(r#"<form class="panel" method="get" action="{book}"><svg class="panel-mark" viewBox="20 90 600 270" aria-hidden="true"><path d="{MARK_PATH}"/></svg><fieldset><legend>{ask}</legend>{rows}</fieldset><button class="btn pri wide" type="submit">{go} →</button></form>"#,
-            ask = l.t("O que precisa?", "What do you need?"), go = l.t("Pedir marcação", "Request an Appointment"))
+    // "What do you need?": what each visit costs, as one grouped list. With requests open it's a form that opens
+    // the request page with that service picked; the only raised element on the page.
+    let group = if s.requests_open {
+        format!(r#"<section class="sec"><h2 class="sh">{ask}</h2><form class="group pick" method="get" action="{book}"><fieldset><legend class="vh">{ask}</legend>{rows}</fieldset><p class="group-foot"><button class="btn pri" type="submit">{go}</button><a class="more" href="{prices}">{all}</a></p></form></section>"#,
+            ask = l.t("O que precisa?", "What do you need?"), go = l.t("Pedir marcação", "Request an Appointment"),
+            prices = href(Page::Services, l), all = l.t("Todos os preços", "All Prices"))
     } else {
-        format!(r#"<div class="panel"><svg class="panel-mark" viewBox="20 90 600 270" aria-hidden="true"><path d="{MARK_PATH}"/></svg><fieldset><legend>{}</legend>{rows}</fieldset></div>"#, l.t("Preços", "Prices"))
+        format!(r#"<section class="sec"><h2 class="sh">{p}</h2><div class="group pick"><fieldset><legend class="vh">{p}</legend>{rows}</fieldset></div></section>"#, p = l.t("Preços", "Prices"))
     };
     let tag = esc(l.t(&s.tagline_pt, &s.tagline_en));
-    // The last words of the promise in teal (the owner's text, split at its last two words).
-    let words: Vec<&str> = tag.split(' ').collect();
-    let h1 = if words.len() > 3 { format!("{} <span>{}</span>", words[..words.len() - 3].join(" "), words[words.len() - 3..].join(" ")) } else { tag.clone() };
-    let ctas = if s.requests_open {
-        format!(r#"<p class="ctas"><a class="btn pri" href="{book}">{} →</a><a class="btn soft" href="{}">{}</a></p>"#, l.t("Pedir marcação", "Request an Appointment"), href(Page::Services, l), l.t("Ver preços", "See Prices"))
-    } else { String::new() };
 
     let points = [
         (l.t("Sessões individuais", "One-to-one sessions"), l.t("Uma pessoa de cada vez.", "One person at a time.")),
         (l.t("O mesmo fisioterapeuta", "The same physiotherapist"), l.t("Do início ao fim do tratamento.", "From the start to the end of treatment.")),
         (l.t("Preços à vista", "Prices up front"), l.t("Sabe quanto paga antes de marcar.", "You know the price before you book.")),
     ];
-    let points: String = points.iter().map(|(t, p)| format!("<li><b>{t}</b>{p}</li>")).collect();
+    let points: String = points.iter().map(|(t, p)| format!("<li><b>{t}</b><span>{p}</span></li>")).collect();
 
     let steps = [
         (l.t("Pede", "You ask"), l.t("Aqui, por telefone ou por email. Basta o nome e um contacto.", "Here, by phone or by email. A name and a contact is enough.")),
@@ -224,18 +220,15 @@ fn home(d: &Data, l: Lang) -> String {
         (l.t("Primeira avaliação", "First assessment"), l.t("Ouvimos, avaliamos e combinamos o plano consigo.", "We listen, assess you and agree the plan with you.")),
     ];
     let steps: String = steps.iter().map(|(t, p)| format!("<li><b>{t}</b><span>{p}</span></li>")).collect();
-    let mut c = String::new();
-    if !s.phone.trim().is_empty() { let _ = write!(c, r#"<p><span class="k">{}</span><a href="tel:{}">{}</a></p>"#, l.t("Telefone", "Phone"), esc(&digits(&s.phone)), esc(&s.phone)); }
-    if !s.email.trim().is_empty() { let _ = write!(c, r#"<p><span class="k">Email</span><a href="mailto:{0}">{0}</a></p>"#, esc(&s.email)); }
-    let place = if s.opening_soon || s.address.trim().is_empty() { l.t("O espaço abre em breve. Até lá, fazemos avaliações e sessões ao domicílio.", "The space opens soon. Until then, we do assessments and sessions at home.").to_string() } else { esc(&s.address) };
-    let _ = write!(c, r#"<p><span class="k">{}</span>{place}</p>"#, l.t("Onde", "Where"));
 
-    format!(r#"<section class="hero"><div class="hero-text"><h1>{h1}</h1><div class="lead">{intro}</div>{ctas}<p class="facts">{facts}</p></div>{panel}</section>
-<ul class="points">{points}</ul>
-<section class="duo"><div class="box"><h2>{howl}</h2><ol class="steps">{steps}</ol></div><div class="box"><h2>{hl}</h2>{hours}{closed}</div></section>
-<section class="box contact"><h2>{cl}</h2><div class="contact-grid">{c}</div></section>"#,
-        intro = paras(l.t(&s.intro_pt, &s.intro_en)),
-        howl = l.t("Como marcar", "How to book"), hl = l.t("Horário", "Opening hours"), hours = hours(s, l), closed = closures(d, l), cl = l.t("Contactos", "Contacts"))
+    format!(r#"<section class="intro"><h1>{tag}</h1><div class="lead">{intro}</div><p class="facts">{facts}</p></section>
+{group}
+<section class="sec"><h2 class="sh">{wl}</h2><ul class="rows points">{points}</ul></section>
+<div class="split"><section class="sec"><h2 class="sh">{howl}</h2><ol class="rows steps">{steps}</ol></section><section class="sec"><h2 class="sh">{hl}</h2>{hours}{closed}</section></div>
+<section class="sec"><h2 class="sh">{cl}</h2><div class="kv">{c}</div></section>"#,
+        intro = paras(l.t(&s.intro_pt, &s.intro_en)), wl = l.t("Como trabalhamos", "How we work"),
+        howl = l.t("Como marcar", "How to book"), hl = l.t("Horário", "Opening hours"), hours = hours(s, l), closed = closures(d, l),
+        cl = l.t("Contactos", "Contacts"), c = contacts(s, l))
 }
 
 fn services(d: &Data, l: Lang) -> String {
@@ -341,7 +334,7 @@ fn book(d: &Data, l: Lang, x: &Extra) -> String {
     let (t, sg) = x.token.clone().unwrap_or_default();
     let _ = write!(o, r#"<form class="stub torn form" method="post" action="{action}" novalidate>
 <p class="lead">{lead}</p>
-<fieldset><legend>{svcl}</legend>{svc}{e_service}</fieldset>
+<fieldset><legend>{svcl}</legend><div class="choices">{svc}</div>{e_service}</fieldset>
 <div class="row2"><div class="f"><label for="f-name">{namel}</label><input id="f-name" name="name" autocomplete="name" maxlength="120" value="{name}" required{i_name}>{e_name}</div>
 <div class="f"><label for="f-phone">{phonel}</label><input id="f-phone" name="phone" type="tel" autocomplete="tel" maxlength="40" value="{phone}"{i_phone}>{e_phone}</div></div>
 <div class="row2"><div class="f"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" maxlength="200" value="{email}"{i_email}>{e_email}<p class="hint">{contact_hint}</p></div>
