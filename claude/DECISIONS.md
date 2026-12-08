@@ -347,3 +347,8 @@ Owner (sign-in screen on Windows: "Não foi possível contactar o servidor"): "i
 - The app keeps the server's other addresses (its public https address from `/status`, and addresses used before) and switches when the saved one gives no answer (Claude's call).
 - Cache: **in memory only** while signed in, never on disk (Claude's call, keeping 3 Nov "no offline mode" and the iPhone's "nothing cached on disk"); one bar says the server is out of reach. Ask the owner before ever caching patient data on disk.
 - Loading placeholders shaped like the rows they stand for; the hand in the sign-in line centred; on Windows the PT/EN switch sits before the window buttons.
+
+## 8 Dec 2026 — the public website looks like the apps; dark mode is graphite
+- Owner: "redesign the clinics website so it looks more like the apps, and less ai". Claude's version (Foco column, the iPhone's sage accent, system font; DESIGN.md › The public website): owner chose **Ship it**.
+- Dark mode: "dark mode cant actually be pitch black", then "i dont like that color at all" about the green-tinted #141916. Shown graphite (Mac app), warm charcoal and slate blue: owner picked **graphite, like the Mac app** (#1E1E1F page, #2A2A2C rows, #323234 fields; sage accent kept).
+- Then: "essentially, everything has to be concordant, all apps and the website". Asked sage vs the Mac's green: owner picked **the Mac's bright green everywhere** (#1E7F4E / dark #4FD18B). Website and iPhone move to it; dark surfaces graphite everywhere. Owner also: "merge only when all current tasks are done, do one big update".
