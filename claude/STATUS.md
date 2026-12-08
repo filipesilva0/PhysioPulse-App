@@ -1,9 +1,10 @@
-## 2026-12-08 — Website looks like the apps (website 0.3.0) — **not deployed yet; waiting for the owner's OK on the screenshots**
+## 2026-12-08 — Website looks like the apps (website 0.3.0) — owner chose "Ship it"; installer `server-installers/install-physiopulse-0.27.0-website-0.3.0.sh`
 Owner: "redesign the clinics website so it looks more like the apps, and less ai". Rules: DESIGN.md › The public website.
 - `site.css` rewritten: Foco column (760 px), green section headings over hairlines, plain rows; the iPhone app's sage palette, filled fields and capsule buttons; system font. Gone: the teal top, Manrope (files and `/fonts/*` routes removed), the big mark panel, rounded panels on every section, shadows.
 - `html.rs › home()`: title + intro + one grey facts line; "O que precisa?" as one grouped list (prices, Pedir marcação, Todos os preços); Como trabalhamos, Como marcar, Horário, Contactos as plain rows. The request form's service choice is a grouped list, the time of day a segmented control. `site.css?v=<version>` so browsers fetch the new file at once.
 - **Proof:** `cargo build` 0 warnings, `cargo test` 13/13; e2e_website ALL PASS and e2e_portal ALL PASSED on fresh databases; screenshots (1280 and 390, light and dark) in `/mnt/project-files/website-redesign/`. Not checked visually: the signed-in patient area pages (same classes, now plain sections).
-- Next: owner OK → server installer with website 0.3.0.
+- Dark mode is a soft green-grey `#1C1F1C`, never pure black (owner on the iPhone app, 8 Dec).
+- Next: owner runs the installer on ZimaOS; merge PR 13.
 
 ## 2026-12-06 — Bigger Windows taskbar icon (app 0.23.1)
 Owner: "fix the task bar icon being so small. make it the size of claudes own". The Windows `.ico` had the Mac icon's margin and shadow (the 256 px frame used ~86 % of the square) and a small mark. New `brand/physiopulse-icon-windows.svg`: full-bleed rounded tile, mark ×1.3, line 30 (was 27.8); `src-tauri/icons/icon.ico` rendered from it in 15 sizes (16–256, incl. 125/150 % scaling sizes). Mac `icon.icns` unchanged (macOS wants the margin). Proof: frames compared side by side at 24/32/48 px on a dark taskbar colour. Not checked on a real Windows taskbar (Windows caches icons: unpin/pin if the old one stays).
