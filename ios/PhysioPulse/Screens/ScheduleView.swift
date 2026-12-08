@@ -28,6 +28,7 @@ struct ScheduleView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Group {
                 if list != nil {
                     ForEach(days) { day in
                         let d = day.date, items = day.items
@@ -45,6 +46,8 @@ struct ScheduleView: View {
                         }
                     }
                 }
+            }
+            .listRowBackground(Theme.card)
             }
             .overlay { LoadState(loading: list == nil, error: list == nil ? error : nil, empty: false, emptyTitle: "", emptyIcon: "", retry: load) }
             .pageBackground()

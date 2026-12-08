@@ -17,9 +17,11 @@ enum Theme {
     /// Headings on the page: a deep green-black rather than pure black.
     static let ink = dynamic(0x26342A, 0xE6EDE6)
     /// The page behind grouped lists and the sign-in screens.
-    static let page = dynamic(0xF6F5F0, 0x000000)
+    static let page = dynamic(0xF6F5F0, 0x141916)
+    /// Rows of grouped lists (and cards) on the page.
+    static let card = dynamic(0xFFFFFF, 0x1F2622)
     /// Filled text fields.
-    static let field = dynamic(0xE2E8DF, 0x1F2621)
+    static let field = dynamic(0xE2E8DF, 0x27302A)
     /// Leading symbols inside fields and list rows that aren't the accent.
     static let muted = dynamic(0x5A6B5E, 0xA3B5A6)
 }
@@ -31,7 +33,7 @@ extension UIColor {
 }
 
 extension View {
-    /// The warm page colour behind a List or Form (rows keep the system's grouped cell colour).
+    /// The warm page colour behind a List or Form (rows use `Theme.card` through `.listRowBackground`).
     func pageBackground() -> some View {
         scrollContentBackground(.hidden).background(Theme.page.ignoresSafeArea())
     }

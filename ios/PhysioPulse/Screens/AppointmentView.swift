@@ -20,6 +20,7 @@ struct AppointmentView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Fmt.longDay(a.start)).font(.headline)
@@ -84,6 +85,8 @@ struct AppointmentView: View {
                     }
                 }
             }
+        }
+        .listRowBackground(Theme.card)
         }
         .pageBackground()
         .navigationTitle(a.displayTitle)

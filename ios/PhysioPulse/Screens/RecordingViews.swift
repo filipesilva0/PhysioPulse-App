@@ -15,6 +15,7 @@ struct StartRecordingSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     Picker(L("Modelo da nota", "Note template"), selection: $template) {
                         ForEach(NoteTemplates.all) { t in Text(t.name).tag(t.id) }
@@ -34,6 +35,8 @@ struct StartRecordingSheet: View {
                     Text(L("\(patientName.split(separator: " ").first.map(String.init) ?? patientName) aceitou ser gravado?", "Did \(patientName.split(separator: " ").first.map(String.init) ?? patientName) agree to be recorded?"))
                         .textCase(nil)
                 }
+            }
+            .listRowBackground(Theme.card)
             }
             .pageBackground()
             .navigationTitle(L("Gravar sessão", "Record Session"))

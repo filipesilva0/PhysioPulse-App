@@ -28,6 +28,7 @@ struct PatientView: View {
 
     var body: some View {
         List {
+            Group {
             if let f = file {
                 header(f)
                 contact(f.patient)
@@ -41,6 +42,8 @@ struct PatientView: View {
                     notes(f)
                 }
             }
+        }
+        .listRowBackground(Theme.card)
         }
         .overlay { LoadState(loading: file == nil, error: file == nil ? error : nil, empty: false, emptyTitle: "", emptyIcon: "", retry: load) }
         .pageBackground()
@@ -311,6 +314,7 @@ struct NoteView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 LabeledContent(L("Modelo", "Template"), value: NoteTemplates.name(note.template))
                 if let s = Dates.parse(note.signedAt) { LabeledContent(L("Assinada", "Signed"), value: "\(Fmt.date(s)), \(Fmt.time(s))") }
@@ -325,6 +329,8 @@ struct NoteView: View {
             if !note.text.trimmed.isEmpty {
                 Section(L("Nota", "Note")) { Text(note.text).textSelection(.enabled) }
             }
+        }
+        .listRowBackground(Theme.card)
         }
         .pageBackground()
         .navigationTitle(Dates.parse(note.signedAt).map(Fmt.date) ?? L("Nota", "Note"))

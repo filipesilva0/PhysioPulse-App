@@ -54,24 +54,30 @@ struct SignInView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 0) {
-                    header
-                    Group {
-                        switch step {
-                        case .login: loginForm
-                        case .signup: signupForm
-                        case .code: codeForm(enrolling: nil)
-                        case .enrol(_, let secret, let uri): codeForm(enrolling: (secret, uri))
-                        case .pending(let c, let n, let owner): pendingForm(code: c, name: n, owner: owner)
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        // Centred in the screen (a little above the middle) when it fits; scrolls when it doesn't.
+                        Spacer(minLength: 0)
+                        header
+                        Group {
+                            switch step {
+                            case .login: loginForm
+                            case .signup: signupForm
+                            case .code: codeForm(enrolling: nil)
+                            case .enrol(_, let secret, let uri): codeForm(enrolling: (secret, uri))
+                            case .pending(let c, let n, let owner): pendingForm(code: c, name: n, owner: owner)
+                            }
                         }
+                        .padding(.top, 36)
+                        Spacer(minLength: 0)
+                        Spacer(minLength: 0).frame(maxHeight: 48)
                     }
-                    .padding(.top, 36)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 480)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-                .frame(maxWidth: 480)
-                .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
@@ -124,7 +130,7 @@ struct SignInView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.top, compact ? 16 : 56)
+        .padding(.top, compact ? 16 : 32)
     }
 
     /// The code and approval steps sit under a navigation bar with Back: a smaller logo, less space.
@@ -507,6 +513,7 @@ struct ServerSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     TextField(L("Endereço", "Address"), text: $address, prompt: Text(verbatim: "physiopulse-clinica.duckdns.org"))
                         .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -517,6 +524,8 @@ struct ServerSheet: View {
                 if let error {
                     Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
                 }
+            }
+            .listRowBackground(Theme.card)
             }
             .pageBackground()
             .navigationTitle(L("Servidor", "Server"))

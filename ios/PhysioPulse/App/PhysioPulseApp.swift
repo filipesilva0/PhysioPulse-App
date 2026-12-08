@@ -26,7 +26,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             switch model.gate {
-            case .boot: Color(.systemGroupedBackground).ignoresSafeArea()
+            case .boot: Theme.page.ignoresSafeArea()
             case .signIn: SignInView()
             case .locked, .unlocking: LockView()
             case .open: MainTabs()
@@ -58,7 +58,7 @@ struct RootView: View {
 struct PrivacyCover: View {
     var body: some View {
         ZStack {
-            Color(.systemBackground).ignoresSafeArea()
+            Theme.page.ignoresSafeArea()
             Image(systemName: "lock.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
