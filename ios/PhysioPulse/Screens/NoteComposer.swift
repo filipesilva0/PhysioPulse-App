@@ -44,6 +44,7 @@ struct NoteComposer: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     Picker(L("Modelo", "Template"), selection: $template) {
                         ForEach(NoteTemplates.all) { t in Text(t.name).tag(t.id) }
@@ -93,6 +94,8 @@ struct NoteComposer: View {
                     Text(L("Depois de assinada, a nota não pode ser alterada e fica guardada em PDF na pasta do utente.",
                            "Once signed, the note can’t be changed, and it’s filed as a PDF in the patient’s folder."))
                 }
+            }
+            .listRowBackground(Theme.card)
             }
             .pageBackground()
             .navigationTitle(patientName)

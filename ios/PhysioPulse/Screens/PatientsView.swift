@@ -10,6 +10,7 @@ struct PatientsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Group {
                 ForEach(list ?? []) { p in
                     NavigationLink(value: Route.patient(id: p.id, name: p.name)) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -21,6 +22,8 @@ struct PatientsView: View {
                 if let l = list, l.count >= 200 {
                     Text(L("Primeiros 200. Procure para ver outros.", "First 200. Search for others.")).font(.footnote).foregroundStyle(.secondary)
                 }
+            }
+            .listRowBackground(Theme.card)
             }
             .overlay {
                 LoadState(loading: list == nil, error: list == nil ? error : nil, empty: list?.isEmpty == true,

@@ -15,6 +15,7 @@ struct SettingsView: View {
         @Bindable var prefs = Prefs.shared
         NavigationStack {
             List {
+                Group {
                 if let me = model.me {
                     Section {
                         HStack(spacing: 14) {
@@ -114,6 +115,8 @@ struct SettingsView: View {
                     Text(verbatim: "PhysioPulse \(Updates.installed)" + (serverVersion.map { " · " + L("servidor", "server") + " \($0)" } ?? ""))
                 }
             }
+            .listRowBackground(Theme.card)
+            }
             .pageBackground()
             .navigationTitle(L("Definições", "Settings"))
             .task { await load() }
@@ -141,6 +144,7 @@ struct ThisPhoneView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 LabeledContent(L("Nome", "Name"), value: phone?.name ?? "iPhone")
                 if let c = phone?.code { LabeledContent(L("Código", "Code"), value: c) }
@@ -150,6 +154,8 @@ struct ThisPhoneView: View {
                 Text(L("Ao fim de 30 dias, ou se o responsável terminar a sessão deste iPhone, é preciso entrar de novo.",
                        "After 30 days, or if the owner signs this iPhone out, you’ll need to sign in again."))
             }
+        }
+        .listRowBackground(Theme.card)
         }
         .pageBackground()
         .navigationTitle(L("Este iPhone", "This iPhone"))
@@ -161,6 +167,7 @@ struct ThisPhoneView: View {
 struct HowToUpdate: View {
     var body: some View {
         List {
+            Group {
             Section {
                 Label(L("Ligue o iPhone ao Mac com o cabo (ou deixe-os na mesma rede Wi-Fi, se já o fez uma vez).", "Connect the iPhone to the Mac with the cable (or keep both on the same Wi-Fi, if you’ve done it once)."), systemImage: "1.circle")
                 Label(L("No Mac, abra a pasta PhysioPulse-App › ios e faça duplo clique em “Atualizar iPhone”.", "On the Mac, open the PhysioPulse-App › ios folder and double-click “Atualizar iPhone”."), systemImage: "2.circle")
@@ -168,6 +175,8 @@ struct HowToUpdate: View {
             } footer: {
                 Text(L("Se ligou a atualização automática, o Mac faz isto sozinho todos os dias às 13h quando o iPhone está por perto.", "If you turned on automatic updates, the Mac does this by itself every day at 1 PM when the iPhone is nearby."))
             }
+        }
+        .listRowBackground(Theme.card)
         }
         .pageBackground()
         .navigationTitle(L("Atualizar o iPhone", "Update the iPhone"))

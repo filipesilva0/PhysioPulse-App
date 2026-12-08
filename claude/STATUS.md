@@ -1,3 +1,6 @@
+## 2026-12-08 — iPhone 1.1.1: dark mode not black, sign-in centred
+Owner feedback on 1.1.0. Dark page #141916, rows #1F2622 on every list (`Theme.card`), fields #27302A; the boot and app-switcher covers use the page colour. Sign-in, Criar conta and the code steps sit centred vertically. **Proof:** `ios.yml` builds and screenshots light and dark.
+
 ## 2026-12-08 — iPhone 1.1.0: sage look, opens on Entrar
 Owner sent two reference screens as the style for the iPhone app, and asked that it open on Log in with Sign up second (DECISIONS 8 Dec). Details: DESIGN.md › The iPhone app, sage look.
 - `Core/Theme.swift`: sage palette (light/dark), `PillButtonStyle`, `IconField`, `BrandMark` (new `Logo` template image from the app icon), `InitialsAvatar`, `.pageBackground()` on every list.
