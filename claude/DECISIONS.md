@@ -347,3 +347,11 @@ Owner (sign-in screen on Windows: "Não foi possível contactar o servidor"): "i
 - The app keeps the server's other addresses (its public https address from `/status`, and addresses used before) and switches when the saved one gives no answer (Claude's call).
 - Cache: **in memory only** while signed in, never on disk (Claude's call, keeping 3 Nov "no offline mode" and the iPhone's "nothing cached on disk"); one bar says the server is out of reach. Ask the owner before ever caching patient data on disk.
 - Loading placeholders shaped like the rows they stand for; the hand in the sign-in line centred; on Windows the PT/EN switch sits before the window buttons.
+
+## 8 Dec 2026 — everything editable
+Owner: "everything should be editable. i cant remove anything from finances, even if i duplicate something by mistake", "i cant tell the app which session we are in when a package is selected", "i created an other paying option, but it doesnt appear on the selection dropdown" (chose "A price in Preços e pacotes"), "i also dont necessarily have a salary", "i should be able to record the session even after my phone locks", "id like a quick record button to later link to a patient".
+- Payments without an invoice can be corrected or deleted (with Desfazer); invoiced payments stay fiscal records (void, now undoable). *(Claude's call)* who: owner, or whoever recorded it on the same day.
+- Each visit kind can have several prices; every price is choosable in Como paga, per patient; one is the usual price.
+- A package can start at any session ("Em que sessão vai").
+- The owner has no fixed salary: Finanças shows the month's result as theirs.
+- iPhone: record any session of today or earlier; quick recordings are linked to a patient later.
