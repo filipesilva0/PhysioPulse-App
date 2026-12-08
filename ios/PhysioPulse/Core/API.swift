@@ -55,6 +55,7 @@ final class API: @unchecked Sendable {
 
     private init() {
         _base = UserDefaults.standard.string(forKey: "server")
+        if Demo.on, let s = Demo.arg("-demoServer") { _base = s.isEmpty || s == "none" ? nil : "https://" + s }
     }
 
     var base: String? { lock.withLock { _base } }

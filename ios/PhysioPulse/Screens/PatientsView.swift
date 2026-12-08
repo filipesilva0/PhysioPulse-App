@@ -10,6 +10,7 @@ struct PatientsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Group {
                 ForEach(list ?? []) { p in
                     NavigationLink(value: Route.patient(id: p.id, name: p.name)) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -22,11 +23,14 @@ struct PatientsView: View {
                     Text(L("Primeiros 200. Procure para ver outros.", "First 200. Search for others.")).font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .listRowBackground(Theme.card)
+            }
             .overlay {
                 LoadState(loading: list == nil, error: list == nil ? error : nil, empty: list?.isEmpty == true,
                           emptyTitle: query.isEmpty ? L("Ainda não há utentes", "No Patients Yet") : L("Nenhum utente encontrado", "No Patients Found"),
                           emptyIcon: "person.2", retry: load)
             }
+            .pageBackground()
             .navigationTitle(L("Utentes", "Patients"))
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Nome, número ou telefone", "Name, number or phone"))
             .autocorrectionDisabled()

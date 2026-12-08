@@ -24,6 +24,10 @@ shot() { # name, args…
     xcrun simctl io "$UDID" screenshot "$OUT/$name-$look.png" >/dev/null
   done
 }
+shot 0a-entrar -demoGate signin -demoServer physiopulse-clinica.duckdns.org
+shot 0b-criar-conta -demoGate signin -demoStep signup -demoServer physiopulse-clinica.duckdns.org
+shot 0c-primeira-vez -demoGate signin -demoServer none
+shot 0d-bloqueado -demoGate locked
 shot 1-hoje -demoTab today
 shot 2-sessao -demoTab today -demoOpen appointment
 shot 3-agenda -demoTab schedule

@@ -14,7 +14,7 @@ O que é preciso: um Mac com o **Xcode** (grátis na App Store), a sua conta App
 3. **Preparar:** no Finder, abra `PhysioPulse-App › ios` e faça duplo clique em **Preparar iPhone** (se o macOS perguntar, clique com o botão direito › Abrir). Ele encontra a sua conta e abre o Xcode.
 4. **No Xcode:** ligue o iPhone, escolha-o lá em cima (ao lado de "PhysioPulse") e carregue em **▶** (⌘R).
 5. **No iPhone, da primeira vez:** Definições › Geral › **VPN e gestão de dispositivos** › a sua conta › **Confiar**. Se pedir, ligue o **Modo de programador** (Definições › Privacidade e segurança) e reinicie.
-6. **Entrar:** servidor `physiopulse-clinica.duckdns.org` (ou `192.168.1.64:8095` no Wi-Fi da clínica), email, palavra-passe e código de 6 dígitos. Depois aprove o iPhone num computador (Hoje ou Definições › Dispositivos: aparece "iPhone" com o mesmo código). Daí em diante abre com Face ID.
+6. **Entrar:** a app abre em Entrar (quem ainda não tem conta usa "Criar conta" com o código de convite do responsável). Da primeira vez escreve também o servidor `physiopulse-clinica.duckdns.org` (ou `192.168.1.64:8095` no Wi-Fi da clínica), email, palavra-passe e código de 6 dígitos. Depois aprove o iPhone num computador (Hoje ou Definições › Dispositivos: aparece "iPhone" com o mesmo código). Daí em diante abre com Face ID.
 
 Without the script: open `ios/PhysioPulse.xcodeproj`, target **PhysioPulse** › Signing & Capabilities › Team = your Personal Team; if Xcode says the bundle id is taken, add a suffix (`app.physiopulse.iphone.yourname`). Then ▶.
 

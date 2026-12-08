@@ -4,7 +4,15 @@ Owner: "redesign the clinics website so it looks more like the apps, and less ai
 - `html.rs › home()`: title + intro + one grey facts line; "O que precisa?" as one grouped list (prices, Pedir marcação, Todos os preços); Como trabalhamos, Como marcar, Horário, Contactos as plain rows. The request form's service choice is a grouped list, the time of day a segmented control. `site.css?v=<version>` so browsers fetch the new file at once.
 - **Proof:** `cargo build` 0 warnings, `cargo test` 13/13; e2e_website ALL PASS and e2e_portal ALL PASSED on fresh databases; screenshots (1280 and 390, light and dark) in `/mnt/project-files/website-redesign/`. Not checked visually: the signed-in patient area pages (same classes, now plain sections).
 - Dark mode is a dark green-grey `#141916` (rows `#1F2622`, fields `#27302A`), the same as iPhone 1.1.1, never pure black (owner, 8 Dec).
-- Next: owner runs the installer on ZimaOS; merge PR 13.
+- Next: owner runs the installer on ZimaOS. PR 13 merged 8 Dec.
+## 2026-12-08 — iPhone 1.1.1: dark mode not black, sign-in centred
+Owner feedback on 1.1.0. Dark page #141916, rows #1F2622 on every list (`Theme.card`), fields #27302A; the boot and app-switcher covers use the page colour. Sign-in, Criar conta and the code steps sit centred vertically. **Proof:** `ios.yml` builds and screenshots light and dark.
+
+## 2026-12-08 — iPhone 1.1.0: sage look, opens on Entrar
+Owner sent two reference screens as the style for the iPhone app, and asked that it open on Log in with Sign up second (DECISIONS 8 Dec). Details: DESIGN.md › The iPhone app, sage look.
+- `Core/Theme.swift`: sage palette (light/dark), `PillButtonStyle`, `IconField`, `BrandMark` (new `Logo` template image from the app icon), `InitialsAvatar`, `.pageBackground()` on every list.
+- Sign-in rebuilt: opens on Entrar (server address inside the form only the first time, then a "Servidor" link and sheet); **Criar conta** with an invite code (`POST /auth/signup`, then the two-step setup) is the secondary path; code, two-step setup and waiting-for-approval steps in the same style. Lock screen and Definições (grouped rows with symbols, values, chevrons; Este iPhone and Como atualizar are pushed screens) restyled.
+- **Proof:** GitHub Actions (`ios.yml`, Xcode on macOS): device and Simulator builds green, screenshots light and dark of Entrar, Criar conta, first run, lock screen and every tab. No server change. **Not verified here:** on a real iPhone, and Criar conta against a real server (same call as the desktop's).
 
 ## 2026-12-06 — Bigger Windows taskbar icon (app 0.23.1)
 Owner: "fix the task bar icon being so small. make it the size of claudes own". The Windows `.ico` had the Mac icon's margin and shadow (the 256 px frame used ~86 % of the square) and a small mark. New `brand/physiopulse-icon-windows.svg`: full-bleed rounded tile, mark ×1.3, line 30 (was 27.8); `src-tauri/icons/icon.ico` rendered from it in 15 sizes (16–256, incl. 125/150 % scaling sizes). Mac `icon.icns` unchanged (macOS wants the margin). Proof: frames compared side by side at 24/32/48 px on a dark taskbar colour. Not checked on a real Windows taskbar (Windows caches icons: unpin/pin if the old one stays).

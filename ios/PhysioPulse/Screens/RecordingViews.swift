@@ -15,6 +15,7 @@ struct StartRecordingSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     Picker(L("Modelo da nota", "Note template"), selection: $template) {
                         ForEach(NoteTemplates.all) { t in Text(t.name).tag(t.id) }
@@ -35,6 +36,9 @@ struct StartRecordingSheet: View {
                         .textCase(nil)
                 }
             }
+            .listRowBackground(Theme.card)
+            }
+            .pageBackground()
             .navigationTitle(L("Gravar sessão", "Record Session"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -86,6 +90,7 @@ struct RecordingSheet: View {
                 controls
             }
             .padding(24)
+            .pageBackground()
             .navigationTitle(r.patientName)
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(r.isActive)
@@ -111,7 +116,7 @@ struct RecordingSheet: View {
     private var controls: some View {
         if r.state == .error {
             Button(L("Fechar", "Close")) { r.clearError() }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(PillButtonStyle())
         } else {
             VStack(spacing: 12) {
                 Button {
@@ -120,7 +125,7 @@ struct RecordingSheet: View {
                     Label(r.stopped ? L("Enviar de novo", "Send Again") : L("Terminar e enviar", "Stop and Send"), systemImage: "stop.fill")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(PillButtonStyle())
                 .disabled(r.state == .finishing || r.state == .starting)
                 HStack(spacing: 12) {
                     Button(role: .destructive) { askDelete = true } label: {
@@ -135,7 +140,7 @@ struct RecordingSheet: View {
                         }
                     }
                 }
-                .buttonStyle(.bordered).controlSize(.large)
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
                 .disabled(r.state == .finishing || r.state == .starting)
             }
         }

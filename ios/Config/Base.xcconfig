@@ -4,7 +4,7 @@
 PRODUCT_NAME = PhysioPulse
 PRODUCT_BUNDLE_IDENTIFIER = app.physiopulse.iphone
 // The app's version. Bump it with every iPhone release (claude/RELEASING.md › iPhone) and in ios/version.json.
-MARKETING_VERSION = 1.0.0
+MARKETING_VERSION = 1.1.1
 CURRENT_PROJECT_VERSION = 1
 
 INFOPLIST_FILE = Config/Info.plist
