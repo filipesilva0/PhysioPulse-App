@@ -6,7 +6,7 @@ import { call, isMac, isTauri, ks, onNativeMenu } from "./lib/platform";
 import { api, SIGNED_OUT, setPreviewRole, type Me } from "./lib/api";
 import { version as APP_VERSION } from "../package.json";
 import { draftsFor, noteDrafts } from "./lib/drafts";
-import { useApi, hm, range, addDays, NOTE_TEMPLATES, type Appointment, type PatientRow, type Therapist } from "./lib/data";
+import { useApi, clearCache, hm, range, addDays, NOTE_TEMPLATES, type Appointment, type PatientRow, type Therapist } from "./lib/data";
 import { isRecording, stopRecording } from "./lib/recorder";
 import { RecordSheet, RecordingPill } from "./components/Recording";
 import { HoldButton, Mark, Sheet } from "./components/ui";
@@ -222,6 +222,8 @@ export default function App() {
     window.addEventListener(SIGNED_OUT, f);
     return () => window.removeEventListener(SIGNED_OUT, f);
   }, [L]);
+  // What was loaded stays in memory only while someone is signed in (lib/data.ts): locking or signing out empties it.
+  useEffect(() => { if (!authed) clearCache(); }, [authed]);
   // New versions (GitHub Releases, signed): checked quietly after sign-in and twice a day; only a new one is announced.
   useEffect(() => {
     if (!authed) return;

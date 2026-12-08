@@ -17,10 +17,13 @@ export function Mark({ className = "mark" }: { className?: string }) {
   );
 }
 
+/** The hand sits at x 318 of the mark's line (the line runs -120…780), so the view is centred on it:
+ *  the hand lines up with the centred text under it (owner, 8 Dec 2026: "the logo isn't centred"). */
+const LINE_VB = "-132 80 900 300";
 /** The mark's line alone, running edge to edge (the sign-in panel and the phone's lock screen). Colour = currentColor. */
 export function PulseLine({ className = "pulse-line", width = 14 }: { className?: string; width?: number }) {
   return (
-    <svg className={className} viewBox="-120 80 900 300" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <svg className={className} viewBox={LINE_VB} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       <path d={MARK_D} fill="none" stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -36,7 +39,7 @@ export function CutoutSheet({ band = [6, 30], id = "pp-cut", stroke = 18 }: { ba
       <defs>
         <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
           <rect width="100%" height="100%" fill="#fff" />
-          <svg x="0" y={`${band[0]}%`} width="100%" height={`${band[1]}%`} viewBox="-120 80 900 300" preserveAspectRatio="xMidYMid meet" overflow="visible">
+          <svg x="0" y={`${band[0]}%`} width="100%" height={`${band[1]}%`} viewBox={LINE_VB} preserveAspectRatio="xMidYMid meet" overflow="visible">
             <path d={CUT_D} fill="none" stroke="#000" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </mask>
@@ -46,6 +49,20 @@ export function CutoutSheet({ band = [6, 30], id = "pp-cut", stroke = 18 }: { ba
       </defs>
       <g filter={`url(#${id}-sh)`}><rect className="cut-paper" width="100%" height="100%" mask={`url(#${id})`} /></g>
     </svg>
+  );
+}
+
+/** Loading placeholder shaped like the Foco rows it stands for (time · name and detail · who), so the page doesn't
+ *  jump when they arrive. Hidden from VoiceOver; `label` is read instead. Still when Reduce Motion is on. */
+export function SkelRows({ n = 4, label }: { n?: number; label: string }) {
+  return (
+    <div className="skel-rows" role="status" aria-label={label}>
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className="skel-row" aria-hidden="true">
+          <div className="skel" /><div className="skel" style={{ width: `${[62, 48, 70, 55, 66][i % 5]}%` }} /><div className="skel short" />
+        </div>
+      ))}
+    </div>
   );
 }
 

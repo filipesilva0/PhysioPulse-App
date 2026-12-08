@@ -8,7 +8,7 @@ import {
   type Appointment, type Therapist,
 } from "../lib/data";
 import { Layout, Toolbar } from "../components/Layout";
-import { Badge } from "../components/ui";
+import { Badge, SkelRows } from "../components/ui";
 import { NewAppointment, RecordPayment } from "../components/Sheets";
 import { apptItems, openMenu } from "../components/menus";
 import { patientNav } from "./Patients";
@@ -88,7 +88,7 @@ export default function Today() {
         <p className="foco-sub">{subLine}</p>
 
         {error && <p className="err">{error}</p>}
-        {!week && !error && <div className="skel" style={{ height: 140, marginTop: 20 }} />}
+        {!week && !error && <SkelRows n={5} label={L("A carregar a agenda de hoje…", "Loading today’s schedule…")} />}
 
         {/* The one raised card: who comes next, and what to do before they come in (Foco, 29 Nov 2026). */}
         {upNext && (
@@ -132,7 +132,7 @@ export default function Today() {
 
         <section aria-label={L("A tratar", "To Do")}>
           <div className="foco-h"><h2>{L("A tratar", "To Do")}</h2>{todo.length > TODO_MAX ? <button className="linkbtn" onClick={() => go("todo")}>{L(`Ver os ${todo.length}`, `Show All ${todo.length}`)}</button> : <span>{todo.length || ""}</span>}</div>
-          {!ready ? <div className="skel" style={{ height: 80 }} /> : todo.length === 0 ? (
+          {!ready ? <SkelRows n={2} label={L("A carregar…", "Loading…")} /> : todo.length === 0 ? (
             <p className="foco-quiet"><CircleCheck size={14} style={{ color: "var(--ok)", verticalAlign: -2, marginRight: 6 }} />{L("Está tudo em dia.", "All up to date.")}</p>
           ) : <TodoRows items={todo.slice(0, TODO_MAX)} />}
         </section>

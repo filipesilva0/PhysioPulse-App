@@ -1,8 +1,9 @@
 import type { Plan } from "./money";
 // Phase 2 data: the shapes the clinic server returns, a small loading hook, and shared labels.
-// Everything here comes from the server through api(); nothing is stored on the computer.
+// Everything here comes from the server through api(); nothing is stored on the computer (the cache below lives in
+// memory only, and is emptied when the app locks or someone signs out).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, CHANGED, isErr } from "./api";
+import { api, CHANGED, isErr, isNoAnswer } from "./api";
 import type { Lang } from "./ctx";
 import type { MoneyAlerts } from "./money";
 
@@ -150,24 +151,44 @@ export interface Overlap { id: string; clashes_with: string; starts_at: string; 
 
 // ───────── loading ─────────
 
+/** The last answer for each path this session, in memory only (8 Dec 2026, owner: data should still show when the
+ *  server can't be reached). A page opens at once with what it showed last time and refreshes behind it; when the
+ *  server gives no answer, it keeps showing that and the app says so (`OfflineBar`). Never written to disk: health
+ *  data stays on the clinic server (DECISIONS, 7 Nov: no offline mode on disk). Emptied on lock and sign-out. */
+const cache = new Map<string, unknown>();
+const CACHE_MAX = 150;
+const remember = (path: string, d: unknown) => {
+  cache.delete(path); cache.set(path, d);
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+};
+export const clearCache = () => cache.clear();
+
 /** GET a path and keep it fresh: reloads after any change made through api() (see CHANGED). Pass null to skip.
  *  `keep`: when the path changes, keep showing the old answer until the new one arrives (paged lists). */
 export function useApi<T>(path: string | null, opts?: { keep?: boolean }) {
-  const [data, setData] = useState<T | undefined>(undefined);
+  const [data, setData] = useState<T | undefined>(() => (path ? cache.get(path) as T | undefined : undefined));
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(!!path);
   const seq = useRef(0);
+  const has = useRef(false);
+  has.current = data !== undefined;
   const load = useCallback(() => {
     if (!path) { setData(undefined); setLoading(false); return; }
     const n = ++seq.current;
     setLoading(true);
     api<T>("GET", path)
-      .then((d) => { if (n === seq.current) { setData(d); setError(undefined); } })
-      .catch((e) => { if (n === seq.current) setError(isErr(e) ? e.message : String(e)); })
+      .then((d) => { if (n === seq.current) { remember(path, d); setData(d); setError(undefined); } })
+      // No answer while something is on screen: keep it (the app-wide bar says the server is out of reach).
+      .catch((e) => { if (n === seq.current && !(isNoAnswer(e) && has.current)) setError(isErr(e) ? e.message : String(e)); })
       .finally(() => { if (n === seq.current) setLoading(false); });
   }, [path]);
   const keep = !!opts?.keep;
-  useEffect(() => { if (!keep || !path) setData(undefined); load(); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const hit = path ? cache.get(path) as T | undefined : undefined;
+    if (hit !== undefined) { setData(hit); has.current = true; } else if (!keep || !path) { setData(undefined); has.current = false; }
+    setError(undefined);
+    load();
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     window.addEventListener(CHANGED, load);
     return () => window.removeEventListener(CHANGED, load);

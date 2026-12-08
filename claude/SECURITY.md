@@ -8,6 +8,8 @@ Status key: ✅ done and tested · 🟡 built, needs the owner's machines · ⬜
 - ✅ Only the Rust core talks to the server; the web view has no filesystem, shell or network permissions (`src-tauri/capabilities/default.json`).
 - ✅ Strict CSP in `tauri.conf.json`; DevTools are off in release builds by default.
 - ✅ Session token held in Rust memory only, never given to the UI, dropped on close (stronger than storing it in the Keychain: closing the app always signs out).
+- ✅ (8 Dec 2026, app 0.24.0) What pages loaded is kept **in memory only** (`useApi` cache in `src/lib/data.ts`, at most 150 answers), so pages open at once and stay readable when the server stops answering. Never written to disk; emptied on lock and sign-out. A page shown from it while the server is out of reach makes no new access-log entry: the server logged it when it was loaded.
+- ✅ (8 Dec 2026, app 0.24.0, server 0.27.1) Other addresses of the server: `/status` gives the public `PUBLIC_URL` (already public in DNS; https only). The app switches to an alternate only when the saved address gives no connection at all (nothing was sent) and the alternate answers as the same clinic (same name, set up); http stays refused off the clinic network (`normalise`).
 - 🟡 Signed and notarised builds (Apple Developer ID; Windows code-signing certificate): not bought yet (DECISIONS 10 Nov).
 - 🟡 Signed auto-updates (`tauri-plugin-updater`, the owner's minisign key, signed version, HTTPS from GitHub; `RELEASING.md`): built 25 Nov 2026; checked once the first release (0.15.0) is installed and updated.
 - 🟡 FileVault (Mac) / BitLocker (Windows) switched on for every clinic computer.
