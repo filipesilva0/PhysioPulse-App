@@ -112,6 +112,14 @@ const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
     guardian_name: null, guardian_phone: null, lang: i === 5 ? "en" : "pt", reminders: "sms", therapist_id: th, admin_note: "", active: true,
     anonymised_at: null, created_at: created, updated_at: created, anamnesis: null,
   }));
+  // An institution that brings several children (8 Dec 2026).
+  patients.push({ id: "p9", number: 9, name: "Escola Básica do Sol", birth_date: null, sex: null, nif: "600012345", sns_number: null, phone: "265 123 456", email: "secretaria@eb-sol.pt",
+    address: "Rua da Escola 4, Setúbal", guardian_name: "Paula Reis, diretora", guardian_phone: "916 222 333", lang: "pt", reminders: "none", therapist_id: null,
+    admin_note: "Faturar ao fim do mês. Vêm às terças e quintas.", active: true, anonymised_at: null, created_at: created, updated_at: created, anamnesis: null, kind: "institution", institution_id: null, bill_to_institution: true });
+  ([["Tomás Rocha", "2018-04-11", "m", true], ["Lia Fernandes", "2019-02-02", "f", true], ["Duarte Melo", "2017-09-23", "m", false]] as const).forEach(([name, birth, sex, bill], i) => patients.push({
+    id: "p" + (10 + i), number: 10 + i, name, birth_date: birth, sex, nif: null, sns_number: null, phone: null, email: null, address: null,
+    guardian_name: ["Sofia Rocha", "Marco Fernandes", "Rita Melo"][i], guardian_phone: ["913 400 101", "926 711 220", "934 550 812"][i], lang: "pt", reminders: "sms", therapist_id: i === 1 ? "ar" : "fs",
+    admin_note: "", active: true, anonymised_at: null, created_at: created, updated_at: created, anamnesis: null, kind: "person", institution_id: "p9", bill_to_institution: bill }));
   const p1 = patients[0];
   p1.anamnesis = {
     main_complaint: "Dor cervical à direita há 3 meses, irradia para a omoplata.", history: "Início gradual, sem trauma. Episódios semelhantes em 2023.",
@@ -153,6 +161,7 @@ const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   const tx = (k: ConsentKind) => texts.find((t) => t.kind === k && t.lang === "pt")!;
   const signed = addDays(new Date(), -15);
   patients.forEach((p, i) => {
+    if (p.kind === "institution") return;
     if (i === 0) {
       consents.push({ id: uid(), patient_id: p.id, text_id: tx("treatment").id, kind: "treatment", granted: true, signed_by_name: p.name, signature_png: SIG, signed_at: signed.toISOString(), expires_on: null, revoked_at: null });
       consents.push({ id: uid(), patient_id: p.id, text_id: tx("media").id, kind: "media", granted: true, signed_by_name: p.name, signature_png: SIG, signed_at: signed.toISOString(), expires_on: ymd(addDays(new Date(), 20)), revoked_at: null });
@@ -171,6 +180,7 @@ const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
     [3, 8, 30, 45, "session", "p2", "fs"], [3, 10, 0, 45, "session", "p1", "fs"], [3, 11, 0, 60, "session", "p3", "ar"], [3, 14, 30, 45, "session", "p7", "ar"], [3, 18, 0, 60, "class", null, "fs"],
     [4, 9, 0, 45, "session", "p5", "ar"], [4, 10, 0, 45, "session", "p4", "fs"], [4, 12, 0, 45, "session", "p8", "fs"],
     [5, 9, 30, 60, "class", null, "ar"], [5, 10, 30, 45, "session", "p5", "ar"],
+    [1, 12, 0, 45, "session", "p10", "fs"], [1, 12, 0, 45, "session", "p11", "ar"], [3, 12, 0, 45, "session", "p10", "fs"], [3, 12, 45, 45, "session", "p12", "fs"], [3, 12, 0, 45, "session", "p11", "ar"],
   ];
   const now = new Date();
   for (const wk of [0, 1]) for (const [d, h, m, dur, kind, pid, th] of W) {
@@ -734,8 +744,10 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
         .sort((a, c) => a.name.localeCompare(c.name, "pt") || a.number - c.number).slice(off, off + lim);
       audit("patients.listed", null, `${list.length} ${t ? "search" : "all"}`);
       const now = new Date().toISOString();
-      return list.map((x) => ({ id: x.id, number: x.number, name: x.name, birth_date: x.birth_date, phone: x.phone, email: x.email, active: x.active,
-        therapist_id: x.therapist_id, therapist_name: thName(x.therapist_id),
+      return list.filter((x) => !q(path).get("kind") || (x.kind ?? "person") === q(path).get("kind")).map((x) => ({ id: x.id, number: x.number, name: x.name, birth_date: x.birth_date, phone: x.phone, email: x.email, active: x.active,
+        therapist_id: x.therapist_id, therapist_name: thName(x.therapist_id), kind: x.kind ?? "person", institution_id: x.institution_id ?? null,
+        institution_name: x.institution_id ? patients.find((i) => i.id === x.institution_id)?.name ?? null : null,
+        members: x.kind === "institution" ? patients.filter((c) => c.institution_id === x.id && c.active && !c.deleted).length : null,
         next_at: appts.filter((a) => a.patient_id === x.id && a.status === "booked" && a.starts_at > now).map((a) => a.starts_at).sort()[0] ?? null,
         last_at: appts.filter((a) => a.patient_id === x.id && a.status === "done").map((a) => a.starts_at).sort().reverse()[0] ?? null,
         plan: listPlan(S3, x.id) }));
@@ -753,7 +765,9 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
       const rec: PRow = { id: uid(), number: n, name: s(b.name), birth_date: s(b.birth_date) || null, sex: (s(b.sex) || null) as PRow["sex"], nif: s(b.nif) || null, sns_number: s(b.sns_number) || null,
         phone: s(b.phone) || null, email: s(b.email) || null, address: s(b.address) || null, guardian_name: s(b.guardian_name) || null, guardian_phone: s(b.guardian_phone) || null,
         lang: (s(b.lang) || "pt") as "pt", reminders: (s(b.reminders) || "sms") as "sms", therapist_id: s(b.therapist_id) || null, admin_note: s(b.admin_note), active: true,
-        anonymised_at: null, created_at: nowIso(), updated_at: nowIso(), anamnesis: null };
+        anonymised_at: null, created_at: nowIso(), updated_at: nowIso(), anamnesis: null,
+        kind: b.kind === "institution" ? "institution" : "person", institution_id: b.kind === "institution" ? null : s(b.institution_id) || null, bill_to_institution: b.bill_to_institution !== false };
+      if (rec.kind === "institution") { rec.birth_date = null; rec.sex = null; }
       patients.push(rec); audit("patient.created", rec.id);
       return { id: rec.id, number: n };
     }
@@ -761,7 +775,9 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
       const r = P(id);
       if ("name" in b && !s(b.name)) fail(400, m("Escreva o nome do utente.", "Enter the patient’s name."));
       checkNif(b, id);
-      for (const [k, v] of Object.entries(b)) if (k in r && k !== "id" && k !== "number") (r as unknown as Body)[k] = typeof v === "string" ? (v.trim() || (["admin_note", "name"].includes(k) ? v.trim() : null)) : v;
+      if (b.kind === "person" && r.kind === "institution" && patients.some((c) => c.institution_id === id && !c.deleted)) fail(400, m("Esta instituição tem crianças ligadas. Desligue-as primeiro.", "This institution has children linked to it. Unlink them first."));
+      if (b.kind === "institution") r.institution_id = null;
+      for (const [k, v] of Object.entries(b)) if ((k in r || ["kind", "institution_id", "bill_to_institution"].includes(k)) && k !== "id" && k !== "number") (r as unknown as Body)[k] = typeof v === "string" ? (v.trim() || (["admin_note", "name"].includes(k) ? v.trim() : null)) : v;
       r.updated_at = nowIso(); audit("patient.updated", id, Object.keys(b).join(","));
       return { ok: true };
     }
@@ -779,6 +795,11 @@ export function preview2(method: string, path: string, body: unknown, m: M): unk
           .map((a) => ({ id: a.id, kind: a.kind, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, therapist_id: a.therapist_id, therapist_name: thName(a.therapist_id), series_id: a.series_id })),
         prescriptions: rxs.filter((x) => x.patient_id === id).map(rxUse).sort((a, c) => c.issued_on.localeCompare(a.issued_on)),
         plans: livePlans(S3, id),
+        institution: r.institution_id ? ((i: PRow) => ({ id: i.id, number: i.number, name: i.name, phone: i.phone, email: i.email }))(P(r.institution_id)) : null,
+        members: patients.filter((c) => c.institution_id === id && !c.deleted).sort((a, c) => a.name.localeCompare(c.name, "pt")).map((c) => ({ id: c.id, number: c.number, name: c.name, birth_date: c.birth_date,
+          active: c.active, bill_to_institution: c.bill_to_institution !== false, therapist_id: c.therapist_id, therapist_name: thName(c.therapist_id),
+          next_at: appts.filter((a) => a.patient_id === c.id && a.status === "booked" && a.starts_at > new Date().toISOString()).map((a) => a.starts_at).sort()[0] ?? null,
+          last_at: appts.filter((a) => a.patient_id === c.id && a.status === "done").map((a) => a.starts_at).sort().reverse()[0] ?? null })),
       };
       audit("patient.viewed", id, clin() ? "full" : "reduced");
       if (!clin()) return { ...base, view: "reduced", documents: docsFor(id, false) };
