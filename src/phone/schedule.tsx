@@ -6,7 +6,7 @@ import { Bell, CalendarDays, CalendarCheck, Check, ChevronLeft, ChevronRight, Fi
 import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import {
-  useApi, addDays, monday, sameDay, ymd, hm, range, fmtDate, fmtDay, weekdayShort, kindLabel, statusLabel, consentLabel, testName,
+  useApi, addDays, canClose, monday, sameDay, ymd, hm, range, fmtDate, fmtDay, weekdayShort, kindLabel, statusLabel, consentLabel, testName,
   type Alerts, type Appointment, type BookingRequest, type RequestSuggestion, type RequestSlot, type Therapist,
 } from "../lib/data";
 import { planName } from "../lib/money";
@@ -353,7 +353,8 @@ export function ApptSheet({ x, nav }: { x: Appointment; nav: PhoneNav }) {
         )}
         <div className="p-actions">
           {patient && x.status === "booked" && started && <button className="p-btn pri wide" disabled={busy} onClick={() => setStatus("done")}><Check />{L("Marcar como realizada", "Mark as Done")}</button>}
-          {patient && x.status === "booked" && canRecord(me) && isToday && st !== "past" && (
+          {/* Also after its hour, and once it's marked done (owner, 8 Dec 2026: "if i want to record a session after its hour, the button isnt there"). */}
+          {patient && (x.status === "booked" || x.status === "done") && canRecord(me) && (isToday || canClose(x)) && (
             <button className="p-btn wide" onClick={() => nav.recordFor({ patientId: x.patient_id!, name: x.patient_name ?? "", appointmentId: x.id })}><Mic />{L("Gravar esta sessão…", "Record This Session…")}</button>
           )}
           {patient && <button className="p-btn wide" onClick={() => nav.openPatient(x.patient_id!)}><FolderOpen />{L("Abrir ficha", "Open File")}</button>}

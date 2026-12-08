@@ -3,7 +3,7 @@ import { AlertTriangle, Paperclip, Sparkles } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import { fileToBase64, productName, type Product } from "../lib/money";
-import { PlanSelect, productDetail } from "./MoneySheets";
+import { NextSessionField, PlanSelect, productDetail } from "./MoneySheets";
 import {
   useApi, ymd, hm, pad, fmtDate, addDays, age, weekdayShort, BLOCK_LABELS, TEST_LIBRARY, testName, kindLabel, DOC_ACCEPT,
   type Appointment, type ApptKind, type BookingRequest, type Overlap, type PatientRec, type PatientRow, type Prescription, type Therapist,
@@ -272,8 +272,12 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
   // New patients can start on a package or monthly plan straight away (owner request, 3 Dec 2026). No payment here:
   // money is recorded when it's received.
   const { data: products } = useApi<Product[]>(patient ? null : "/products");
+  // "price:<id>": visit by visit at another price from the price list (an institution's, a reduced one; 8 Dec 2026).
   const [planId, setPlanId] = useState("");
+  const [nextNo, setNextNo] = useState("1");
   const plan = products?.find((x) => x.id === planId);
+  const visitPrice = planId.startsWith("price:") ? products?.find((x) => x.id === planId.slice(6)) : undefined;
+  const prior = plan?.kind === "pack" ? Math.max(0, Math.round(+nextNo || 1) - 1) : 0;
   const [f, setF] = useState({
     name: patient?.name ?? "", birth_date: patient?.birth_date ?? "", sex: patient?.sex ?? "", phone: patient?.phone ?? "", email: patient?.email ?? "",
     nif: patient?.nif ?? "", sns_number: patient?.sns_number ?? "", address: patient?.address ?? "", guardian_name: patient?.guardian_name ?? "",
@@ -318,10 +322,10 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
       if (Object.keys(changed).length) await api("PATCH", `/patients/${patient.id}`, changed);
       toast(L("Dados guardados", "Details saved"));
     } else {
-      const r = await api<{ id: string; number: number }>("POST", "/patients", Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "")));
+      const r = await api<{ id: string; number: number }>("POST", "/patients", { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "")), ...(visitPrice ? { price_product_id: visitPrice.id } : {}) });
       let withPlan = false;
       if (plan) {
-        try { await api("POST", `/patients/${r.id}/plans`, { product_id: plan.id }); withPlan = true; }
+        try { await api("POST", `/patients/${r.id}/plans`, { product_id: plan.id, prior_used: prior }); withPlan = true; }
         catch (e) { toast(L(`Utente criado (n.º ${r.number}), mas o plano não foi adicionado: ${isErr(e) ? e.message : String(e)}`, `Patient created (no. ${r.number}), but the plan wasn’t added: ${isErr(e) ? e.message : String(e)}`)); }
       }
       if (!plan || withPlan) toast(withPlan ? L(`Utente criado — n.º ${r.number}, com ${productName(plan!, "pt")}`, `Patient created — no. ${r.number}, on ${productName(plan!, "en")}`) : L(`Utente criado — n.º ${r.number}`, `Patient created — no. ${r.number}`));
@@ -380,10 +384,12 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
       {!patient && (
         <>
           <Field label={L("Como paga", "How they pay")}>
-            <PlanSelect value={planId} onChange={setPlanId} products={products} none={L("Sessão a sessão (sem pacote)", "Session by session (no package)")} label={L("Como paga", "How they pay")} />
+            <PlanSelect value={planId} onChange={setPlanId} products={products} prices none={L("Sessão a sessão, preço habitual", "Visit by visit, usual price")} label={L("Como paga", "How they pay")} />
           </Field>
           <p className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>{plan ? `${productDetail(plan, L)}. ${L("O pagamento regista-se quando o receber.", "Record the payment when you receive it.")}`
+            : visitPrice ? L("Cada sessão é cobrada a este preço. Pode mudar na ficha, em Pagamentos.", "Each visit is charged at this price. You can change it in the file, under Payments.")
             : L("Pode escolher um pacote ou plano mais tarde, na ficha.", "You can choose a package or plan later, in the file.")}</p>
+          {plan?.kind === "pack" && <NextSessionField value={nextNo} onChange={setNextNo} total={plan.sessions ?? 0} />}
         </>
       )}
       <Field label={L("Nota administrativa (não clínica)", "Admin note (not clinical)")}><input className="input" value={f.admin_note} onChange={set("admin_note")} placeholder={L("Ex.: prefere manhãs; fatura em nome da empresa", "E.g. prefers mornings; invoice to their company")} /></Field>

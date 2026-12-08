@@ -52,11 +52,15 @@ ok(r.status_code == 200 and len(prods) == 12, 'reception reads the 12 seeded pro
 ok(prods['pack10']['price_cents'] == 17000 and prods['cc4']['price_cents'] == 7200 and prods['cc8']['price_cents'] == 13600, 'suggested ladder prices seeded (owner decision)')
 ok(call('PATCH', f"/products/{prods['single']['id']}", recep, {'price_cents': 1}).status_code == 403, 'reception cannot change prices')
 ok(call('PATCH', f"/products/{prods['single']['id']}", owner, {'price_cents': 2000, 'name_en': 'Single session (45 min)'}).status_code == 200, 'owner edits a product')
-ok(call('POST', '/products', owner, {'kind': 'visit', 'visit_kind': 'session', 'name_pt': 'X', 'name_en': 'X', 'price_cents': 1}).status_code == 409, 'only one active price per appointment kind')
+# 8 Dec 2026: a second price for the same kind is an extra price (chosen per patient), never a second usual price.
+r = call('POST', '/products', owner, {'kind': 'visit', 'visit_kind': 'session', 'name_pt': 'X', 'name_en': 'X', 'price_cents': 1})
+x_id = r.json().get('id')
+ok(r.status_code == 200 and not [p for p in call('GET', '/products', recep).json() if p['id'] == x_id][0]['is_default'], 'a second price for a session is an extra, not the usual price')
+ok(call('PATCH', f'/products/{x_id}', owner, {'active': False}).status_code == 200, 'the extra price is retired')
 r = call('POST', '/products', owner, {'kind': 'pack', 'name_pt': 'Pacote de 3', 'name_en': 'Pack of 3', 'price_cents': 5400, 'sessions': 3, 'valid_months': 1})
 ok(r.status_code == 200, 'owner adds a package'); pack3 = r.json()['id']
 ok(call('PATCH', f'/products/{pack3}', owner, {'active': False}).status_code == 200 and len(call('GET', '/products', recep).json()) == 12, 'retired products leave the list')
-ok(len(call('GET', '/products?all=true', owner).json()) == 13, '…but stay visible with ?all=true')
+ok(len(call('GET', '/products?all=true', owner).json()) == 14, '…but stay visible with ?all=true')
 
 # ── patients ──
 def patient(name):

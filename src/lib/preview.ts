@@ -51,7 +51,7 @@ const addMin = (d: Date, n: number) => new Date(d.getTime() + n * 60000);
 const TH = [{ id: "fs", name: "Filipe Silva", role: "owner" as const }, { id: "ar", name: "Ana Rocha", role: "therapist" as const }];
 const thName = (id: string | null) => TH.find((t) => t.id === id)?.name ?? null;
 
-interface PRow extends Omit<PatientRec, "therapist_name"> { anamnesis: Anamnesis | null; deleted?: boolean }
+interface PRow extends Omit<PatientRec, "therapist_name" | "price_product_id"> { anamnesis: Anamnesis | null; deleted?: boolean; price_product_id?: string | null }
 const patients: PRow[] = [];
 const notes: (Note & { patient_id: string })[] = [];
 const tests: (TestResult & { patient_id: string; created_at: string })[] = [];
@@ -213,7 +213,7 @@ moneySeed(S3);
 // ───────── helpers ─────────
 
 const P = (id: string) => patients.find((p) => p.id === id && !p.deleted) ?? fail(404, "That item doesn’t exist or was removed.");
-const pubPatient = (p: PRow): PatientRec => { const { anamnesis: _a, deleted: _d, ...rest } = p; return { ...rest, therapist_name: thName(p.therapist_id) }; };
+const pubPatient = (p: PRow): PatientRec => { const { anamnesis: _a, deleted: _d, ...rest } = p; return { ...rest, price_product_id: p.price_product_id ?? null, therapist_name: thName(p.therapist_id) }; };
 const rxUse = (r: (typeof rxs)[number]): Prescription => {
   const used = appts.filter((a) => a.prescription_id === r.id && a.status === "done").length;
   const booked = appts.filter((a) => a.prescription_id === r.id && a.status === "booked").length;

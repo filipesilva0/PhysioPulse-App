@@ -25,6 +25,8 @@ export interface PatientRec {
   phone: string | null; email: string | null; address: string | null; guardian_name: string | null; guardian_phone: string | null;
   lang: Lang; reminders: "sms" | "email" | "none"; therapist_id: string | null; therapist_name: string | null; admin_note: string;
   active: boolean; anonymised_at: string | null; created_at: string; updated_at: string;
+  /** "Como paga": a per-visit price other than the usual one (null = the usual price). */
+  price_product_id: string | null;
 }
 
 export interface Region { region: string; symptoms: string[]; notes: string }

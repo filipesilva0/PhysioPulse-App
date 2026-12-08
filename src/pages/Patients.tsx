@@ -4,15 +4,15 @@ import {
   MoreHorizontal, Mic, PenLine, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
 } from "lucide-react";
 import { useApp, eur, type Lang } from "../lib/ctx";
-import { c2e, methodLabel, owedKey, owedLabel, planName, planStatusLabel, type Payment, type PatientMoney, type Plan } from "../lib/money";
-import { ChangePlan, InvoiceSheet, InvoiceViewer, SellPlan, VoidPayment } from "../components/MoneySheets";
+import { c2e, methodLabel, owedKey, owedLabel, planName, planStatusLabel, productName, type Payment, type PatientMoney, type Plan, type Product } from "../lib/money";
+import { ChangePlan, InvoiceViewer, SellPlan, SessionCountSheet, VisitPriceSheet, canFixPayment, paymentItems } from "../components/MoneySheets";
 import { openMenu } from "../components/menus";
 import { api, download, isErr } from "../lib/api";
 import {
   useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, REGIONS, SYMPTOMS, RED_FLAGS, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
   regionLabel, symptomLabel, consentLabel, kindLabel, statusLabel, ymd, docKindLabel, fileSize, DOC_ACCEPT, serverMade,
   type Anamnesis, type Block, type DocKind, type DocumentRow, type ConsentKind, type ConsentRow, type ConsentText, type ConsentFull, type Note, type PatientFile,
-  type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
+  type PatientRec, type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
 } from "../lib/data";
 import { Layout, Toolbar } from "../components/Layout";
 import { Avatar, Badge, Empty, Field, Head, Seg, Sheet, SkelRows, Sparkline } from "../components/ui";
@@ -197,7 +197,7 @@ export default function Patients() {
           <section id="pf-consents" aria-labelledby="pf-consents-h"><div className="foco-h"><h2 id="pf-consents-h">{L("Consentimentos", "Consents")}</h2></div><Consents key={p.id} f={f} /></section>
           <section id="pf-docs" aria-labelledby="pf-docs-h"><div className="foco-h"><h2 id="pf-docs-h">{L("Ficheiros", "Files")}</h2></div><Documents f={f} /></section>
         </DocsView>}
-        {tab === "pay" && <Payments pid={p.id} />}
+        {tab === "pay" && <Payments pid={p.id} patient={p} />}
       </div>
     </Layout>
   );
@@ -1076,10 +1076,13 @@ function Documents({ f }: { f: PatientFile }) {
 }
 
 /** Packages and plans, what's owed and the payments of one patient (everyone; the server logs the read). */
-function Payments({ pid }: { pid: string }) {
+function Payments({ pid, patient }: { pid: string; patient: PatientRec }) {
   const ctx = useApp();
-  const { L, lang, role, openSheet, toast, confirm } = ctx;
+  const { L, lang, openSheet, toast, confirm } = ctx;
   const { data, error } = useApi<PatientMoney>(`/patients/${pid}/money`);
+  const { data: products } = useApi<Product[]>("/products");
+  const ownPrice = patient.price_product_id ? products?.find((x) => x.id === patient.price_product_id) : undefined;
+  const usual = products?.find((x) => x.kind === "visit" && x.visit_kind === "session" && x.active && x.is_default);
   if (error) return <Empty icon={<Receipt />} title={L("Não foi possível carregar os pagamentos", "Couldn’t load payments")} text={error} />;
   if (!data) return <div className="skel" style={{ height: 120 }} />;
   const live = data.plans.filter((x) => x.status === "active" || x.status === "paused");
@@ -1087,17 +1090,14 @@ function Payments({ pid }: { pid: string }) {
   const planAct = (pl: Plan, status: Plan["status"], done: string) => api("PATCH", `/plans/${pl.id}`, { status }).then(() => toast(done)).catch((x) => toast(isErr(x) ? x.message : String(x)));
   const planMenu = (e: React.MouseEvent, pl: Plan) => openMenu(ctx, e, [
     { label: L("Mudar de plano…", "Change Plan…"), fn: () => openSheet(<ChangePlan plan={pl} />) },
+    ...(pl.kind === "pack" && pl.sessions ? [{ label: L("Em que sessão vai…", "Which Session This Is…"), fn: () => openSheet(<SessionCountSheet plan={pl} />) }] : []),
     "-" as const,
     ...(pl.kind === "monthly" && pl.status === "active" ? [{ label: L("Pausar este mês", "Pause This Month"), fn: () => planAct(pl, "paused", L("Plano em pausa", "Plan paused")) }] : []),
     ...(pl.status === "paused" ? [{ label: L("Retomar", "Resume"), fn: () => planAct(pl, "active", L("Plano retomado", "Plan resumed")) }] : []),
     { label: L("Terminar…", "End…"), fn: () => confirm({ title: L(`Terminar ${planName(pl, "pt")}?`, `End ${planName(pl, "en")}?`), text: pl.kind === "monthly" ? L("Deixa de ser cobrado a partir do próximo mês.", "It won’t be charged from next month.") : L("As sessões que restam deixam de poder ser usadas. Para passar para outro pacote sem as perder, use Mudar de plano.", "Any sessions left can no longer be used. To move to another package without losing them, use Change Plan."), action: L("Terminar", "End"), onConfirm: () => planAct(pl, "ended", L("Terminado", "Ended")) }) },
     ...(pl.used === 0 && pl.paid_cents === 0 ? ["-" as const, { label: L("Anular venda…", "Cancel Sale…"), danger: true, fn: () => confirm({ title: L("Anular esta venda?", "Cancel this sale?"), text: L("Use quando foi vendido por engano. Não fica nada em dívida.", "Use this when it was sold by mistake. Nothing will be owed."), action: L("Anular venda", "Cancel Sale"), destructive: true, onConfirm: () => planAct(pl, "cancelled", L("Venda anulada", "Sale cancelled")) }) }] : []),
   ]);
-  const payMenu = (e: React.MouseEvent, py: Payment) => openMenu(ctx, e, [
-    ...(py.invoice_file_id ? [{ label: L("Ver fatura", "View Invoice"), icon: <Eye />, fn: () => openSheet(<InvoiceViewer payment={py} />) }] : []),
-    { label: py.invoice_number ? L("Editar fatura…", "Edit Invoice…") : L("Registar fatura…", "Add Invoice…"), icon: <FileText />, fn: () => openSheet(<InvoiceSheet payment={py} />) },
-    ...(role === "owner" || (py.created_by === ctx.me.id && ymd(new Date(py.created_at)) === ymd(new Date())) ? ["-" as const, { label: L("Anular pagamento…", "Void Payment…"), danger: true, fn: () => openSheet(<VoidPayment payment={py} />) }] : []),
-  ]);
+  const payMenu = (e: React.MouseEvent, py: Payment) => { const items = paymentItems(ctx, py); if (items.length) openMenu(ctx, e, items); };
   const planLine = (pl: Plan) => pl.kind === "pack"
     ? L(`${pl.remaining} de ${pl.sessions} por usar${pl.expires_on ? ` · válido até ${fmtDate(pl.expires_on, lang)}` : ""}`, `${pl.remaining} of ${pl.sessions} left${pl.expires_on ? ` · valid until ${fmtDate(pl.expires_on, lang)}` : ""}`)
     : L(`${pl.used_month}${pl.sessions ? ` de ${pl.sessions}` : ""} este mês · ${eur(c2e(pl.price_cents), lang)}/mês`, `${pl.used_month}${pl.sessions ? ` of ${pl.sessions}` : ""} this month · ${eur(c2e(pl.price_cents), lang)}/month`);
@@ -1109,12 +1109,16 @@ function Payments({ pid }: { pid: string }) {
       {data.owed.slice(0, 4).map((o) => <div key={owedKey(o)} className="small pay-owed"><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
       {data.owed.length > 4 && <div className="small muted">{L(`e mais ${data.owed.length - 4}`, `and ${data.owed.length - 4} more`)}</div>}
       <div className="foco-h"><h2>{L("Pacotes e planos", "Packages and plans")}</h2><button className="linkbtn" onClick={() => openSheet(live.length === 1 && live[0].patient_id === pid ? <ChangePlan plan={live[0]} /> : <SellPlan patientId={pid} />)}>{live.length === 1 && live[0].patient_id === pid ? <>{L("Mudar…", "Change…")}</> : L("Adicionar…", "Add…")}</button></div>
-          {live.length === 0 && <p className="small muted">{L("Sessão a sessão: cada sessão é paga à parte.", "Session by session: each one is paid on its own.")}</p>}
+          {live.length === 0 && <p className="small muted">{L("Sessão a sessão: cada sessão é paga à parte", "Session by session: each one is paid on its own")}
+            {ownPrice ? ` · ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}` : usual ? ` · ${eur(c2e(usual.price_cents), lang)}` : ""}.{" "}
+            {!patient.anonymised_at && <button className="linkbtn" onClick={() => openSheet(<VisitPriceSheet patientId={pid} current={patient.price_product_id} name={patient.name} />)}>{L("Mudar preço…", "Change Price…")}</button>}</p>}
+          {live.length > 0 && ownPrice && <p className="small muted">{L(`Sessões fora do pacote: ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}`, `Sessions outside the package: ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}`)}</p>}
           {live.map((pl) => (
             <div key={pl.id} className="pay-plan">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 500 }}>{planName(pl, lang)} {pl.status === "paused" && <Badge tone="warn">{planStatusLabel(pl.status, lang)}</Badge>}
                   {pl.patient_id !== pid && <Badge>{L(`de ${pl.patient_name}`, `${pl.patient_name}’s`)}</Badge>}</div>
+                {pl.kind === "pack" && pl.sessions && pl.patient_id === pid && (pl.remaining ?? 0) > 0 && <div className="small">{L(`Próxima sessão: ${pl.used + 1}.ª de ${pl.sessions}`, `Next session: ${pl.used + 1} of ${pl.sessions}`)} <button className="linkbtn" onClick={() => openSheet(<SessionCountSheet plan={pl} />)}>{L("Acertar…", "Adjust…")}</button></div>}
                 <div className="small muted">{planLine(pl)}{pl.shared_with_name && pl.patient_id === pid ? L(` · partilhado com ${pl.shared_with_name}`, ` · shared with ${pl.shared_with_name}`) : ""}</div>
                 {pl.kind === "pack" && pl.sessions && <div className="bar" style={{ marginTop: 6 }} role="img" aria-label={planLine(pl)}><i style={{ width: `${(pl.used / pl.sessions) * 100}%` }} /></div>}
                 {pl.kind === "pack" && pl.paid_cents < pl.price_cents && pl.patient_id === pid && <div className="small" style={{ color: "var(--warn)", marginTop: 4 }}>{L(`Pago ${eur(c2e(pl.paid_cents), lang)} de ${eur(c2e(pl.price_cents), lang)}`, `Paid ${eur(c2e(pl.paid_cents), lang)} of ${eur(c2e(pl.price_cents), lang)}`)}</div>}
@@ -1134,7 +1138,7 @@ function Payments({ pid }: { pid: string }) {
               ? <button className="badge-btn" onClick={() => openSheet(<InvoiceViewer payment={py} />)} aria-label={L(`Ver fatura ${py.invoice_number}`, `View invoice ${py.invoice_number}`)}><Badge tone="ok"><FileText size={11} />{py.invoice_number}</Badge></button>
               : <Badge tone="ok">{py.invoice_number}</Badge>) : <Badge tone="warn">{L("Sem fatura", "Not invoiced")}</Badge>)}
             <span className="amt" style={{ width: 80, textAlign: "right" }}>{eur(c2e(py.amount_cents), lang)}</span>
-            {!py.voided_at ? <button className="btn icon sm more" aria-label={L(`Mais ações para ${py.description}`, `More actions for ${py.description}`)} onClick={(e) => payMenu(e, py)}><MoreHorizontal /></button> : <span style={{ width: 28 }} />}
+            {!py.voided_at || canFixPayment(ctx, py) ? <button className="btn icon sm more" aria-label={L(`Mais ações para ${py.description}`, `More actions for ${py.description}`)} onClick={(e) => payMenu(e, py)}><MoreHorizontal /></button> : <span style={{ width: 28 }} />}
           </div>
         ))}</div>
       )}

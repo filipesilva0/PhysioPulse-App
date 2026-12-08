@@ -11,6 +11,8 @@ export interface Product {
   shareable: boolean; instalments: number; includes_assessment: boolean; active: boolean; sort: number;
   /** Exempt from VAT (art. 9.º, n.º 1 CIVA): therapeutic physiotherapy. Fitness-style classes aren't (23 %). */
   vat_exempt: boolean;
+  /** Per-visit prices: the usual price for its kind of appointment (others are chosen per patient in "Como paga"). */
+  is_default: boolean;
 }
 
 export interface Plan {
@@ -19,6 +21,8 @@ export interface Plan {
   shared_with: string | null; shared_with_name: string | null; starts_on: string; expires_on: string | null;
   status: "active" | "paused" | "ended" | "cancelled"; ended_on: string | null; note: string;
   used: number; used_month: number; remaining: number | null; paid_cents: number;
+  /** Package sessions used before it was added to the app (part of `used`). */
+  prior_used: number;
 }
 
 export interface Payment {

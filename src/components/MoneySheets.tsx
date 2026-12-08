@@ -1,8 +1,8 @@
 // Phase 3 sheets: record a payment, sell a package, add an invoice, void a payment,
 // expenses, products and salaries. All amounts are sent to the server in cents.
 import { useEffect, useId, useMemo, useState } from "react";
-import { Download, FileText, Paperclip, Sparkles, X } from "lucide-react";
-import { useApp, eur } from "../lib/ctx";
+import { Download, Eye, FileText, Paperclip, Pencil, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { useApp, eur, type AppCtx, type CtxItem } from "../lib/ctx";
 import { api, download, isErr, viewFile } from "../lib/api";
 import { fmtDate, fromYmd, useApi, ymd } from "../lib/data";
 import {
@@ -165,12 +165,16 @@ export function RecordPayment({ patientId, appointmentId }: { patientId?: string
 
 /** The price list's packages and plans as one pop-up, grouped like the price list (packages, monthly plans, classes).
  *  `none` adds a first choice for "no plan" (each session paid on its own). */
-export function PlanSelect({ value, onChange, products, none, exclude, id, label }: {
+export function PlanSelect({ value, onChange, products, none, exclude, id, label, prices }: {
   value: string; onChange: (id: string) => void; products: Product[] | undefined; none?: string; exclude?: string | null; id?: string; label?: string;
+  /** Also offer the price list's other per-visit prices (value `price:<id>`): someone paying visit by visit at a special price. */
+  prices?: boolean;
 }) {
   const { L, lang } = useApp();
   const sellable = (products ?? []).filter((p) => p.kind !== "visit" && p.active && p.id !== exclude);
+  const visitOther = prices ? (products ?? []).filter((p) => p.kind === "visit" && p.active && !p.is_default) : [];
   const groups: [string, Product[]][] = [
+    [L("Sessão a sessão, outro preço", "Visit by visit, another price"), visitOther],
     [L("Pacotes de sessões", "Session packages"), sellable.filter((p) => p.kind === "pack" && p.applies_to === "session")],
     [L("Planos mensais", "Monthly plans"), sellable.filter((p) => p.kind === "monthly" && p.applies_to === "session")],
     [L("Aulas de grupo", "Group classes"), sellable.filter((p) => p.applies_to === "class")],
@@ -180,10 +184,26 @@ export function PlanSelect({ value, onChange, products, none, exclude, id, label
       {none ? <option value="">{none}</option> : <option value="" disabled>{L("Escolha…", "Choose…")}</option>}
       {groups.filter(([, list]) => list.length).map(([g, list]) => (
         <optgroup key={g} label={g}>
-          {list.map((p) => <option key={p.id} value={p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}{p.kind === "monthly" ? L("/mês", "/month") : ""}</option>)}
+          {list.map((p) => <option key={p.id} value={p.kind === "visit" ? `price:${p.id}` : p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}{p.kind === "monthly" ? L("/mês", "/month") : ""}</option>)}
         </optgroup>
       ))}
     </select>
+  );
+}
+
+/** "A próxima sessão é a n.º [1] de 10": for a package that was already started before it was added to the app. */
+export function NextSessionField({ value, onChange, total }: { value: string; onChange: (v: string) => void; total: number }) {
+  const { L } = useApp();
+  const n = Math.round(+value);
+  const bad = !(n >= 1 && n <= total);
+  return (
+    <Field label={L("A próxima sessão é a n.º", "The next session is number")} error={bad ? L(`Escolha de 1 a ${total}.`, `Choose 1 to ${total}.`) : undefined}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input className="input num" type="number" min={1} max={total} value={value} onChange={(e) => onChange(e.target.value)} style={{ width: 90 }} aria-label={L("Número da próxima sessão", "Next session number")} aria-invalid={bad || undefined} />
+        <span className="muted">{L(`de ${total}`, `of ${total}`)}</span>
+        {!bad && <span className="small muted">{n > 1 ? L(`· ${n - 1} já ${n - 1 === 1 ? "feita" : "feitas"} antes, restam ${total - n + 1}`, `· ${n - 1} already done, ${total - n + 1} left`) : L("· deixe 1 se começa agora", "· leave 1 if it starts now")}</span>}
+      </div>
+    </Field>
   );
 }
 
@@ -215,12 +235,14 @@ export function SellPlan({ patientId }: { patientId?: string }) {
   const [payNow, setPayNow] = useState(false);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<Method>("mbway");
+  const [nextNo, setNextNo] = useState("1");
   const prod = products?.find((p) => p.id === prodId && p.kind !== "visit");
+  const prior = prod?.kind === "pack" ? Math.max(0, Math.round(+nextNo || 1) - 1) : 0;
   useEffect(() => { if (prod) setAmount(centsField(Math.ceil(prod.price_cents / prod.instalments), lang)); setShare(""); }, [prodId]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = (money?.plans ?? []).filter((x) => x.patient_id === pid && (x.status === "active" || x.status === "paused"));
-  const ready = !!pid && !!prod && (!payNow || (parseEuros(amount) ?? 0) > 0);
+  const ready = !!pid && !!prod && (!payNow || (parseEuros(amount) ?? 0) > 0) && (prod.kind !== "pack" || prior < (prod.sessions ?? 0));
   const submit = async () => {
-    const r = await api<{ id: string; attached: number }>("POST", `/patients/${pid}/plans`, { product_id: prodId, starts_on: start, shared_with: share || null });
+    const r = await api<{ id: string; attached: number }>("POST", `/patients/${pid}/plans`, { product_id: prodId, starts_on: start, shared_with: share || null, prior_used: prior });
     if (payNow) await api("POST", "/payments", { patient_id: pid, method, items: [{ plan_id: r.id, amount_cents: parseEuros(amount) }] });
     const name = productName(prod!, lang);
     const msg = r.attached ? L(`${name} adicionado; ${r.attached} ${r.attached === 1 ? "sessão por pagar passou" : "sessões por pagar passaram"} para ele`, `${name} added; ${r.attached} unpaid session${r.attached === 1 ? "" : "s"} moved onto it`)
@@ -249,6 +271,7 @@ export function SellPlan({ patientId }: { patientId?: string }) {
         <PlanSelect value={prodId} onChange={setProdId} products={products} label={L("Pacote ou plano", "Package or plan")} />
       </Field>
       {prod && <p className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>{productDetail(prod, L)}</p>}
+      {prod?.kind === "pack" && <NextSessionField value={nextNo} onChange={setNextNo} total={prod.sessions ?? 0} />}
       {prod?.shareable && (
         <Field label={L("Partilhar com um familiar (opcional)", "Share with a family member (optional)")}>
           <PatientPicker value={share} label={L("Partilhar com", "Share with")} exclude={new Set([pid])} emptyLabel={L("Ninguém", "No One")}
@@ -413,15 +436,138 @@ export function FileViewer({ fileId, title, sub, filename }: { fileId: string; t
   );
 }
 
-/** Void a payment entered by mistake. It stays in the records, marked as voided, with the reason. */
+/** Void a payment that already has an invoice (a fiscal record): it stays in the records, marked as voided, with the
+ *  reason. A payment without an invoice is simply deleted or corrected instead (owner, 8 Dec 2026). */
 export function VoidPayment({ payment }: { payment: Payment }) {
   const { L, lang, toast } = useApp();
   const [reason, setReason] = useState("");
+  const quick = [L("Registado em duplicado", "Recorded twice"), L("Valor errado", "Wrong amount"), L("Utente errado", "Wrong patient")];
   return (
     <Sheet title={L("Anular pagamento", "Void Payment")} sub={`${payment.description} · ${eur(c2e(payment.amount_cents), lang)}`} action={L("Anular pagamento", "Void Payment")} destructive
-      disabled={!reason.trim()} onAction={async () => { await api("POST", `/payments/${payment.id}/void`, { reason: reason.trim() }); toast(L("Pagamento anulado", "Payment voided")); }}>
-      <p className="small muted" style={{ marginBottom: 12 }}>{L("Os pagamentos nunca são apagados: este fica nos registos, marcado como anulado. Se já foi emitida fatura, anule-a também no programa de faturação.", "Payments are never deleted: this one stays in the records, marked as voided. If an invoice was issued, cancel it in the invoicing software too.")}</p>
-      <Field label={L("Motivo", "Reason")}><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={L("Ex.: valor errado, registado em duplicado", "E.g. wrong amount, recorded twice")} autoFocus /></Field>
+      disabled={!reason.trim()} onAction={async () => {
+        await api("POST", `/payments/${payment.id}/void`, { reason: reason.trim() });
+        toast(L("Pagamento anulado", "Payment voided"), () => { api("POST", `/payments/${payment.id}/unvoid`).then(() => toast(L("Pagamento reposto", "Payment restored"))).catch((x) => toast(isErr(x) ? x.message : String(x))); });
+      }}>
+      <p className="small muted" style={{ marginBottom: 12 }}>{L(`Este pagamento tem a fatura ${payment.invoice_number}, por isso fica nos registos, marcado como anulado. Anule também a fatura no programa de faturação.`, `This payment has invoice ${payment.invoice_number}, so it stays in the records, marked as voided. Cancel the invoice in your invoicing software too.`)}</p>
+      <Field label={L("Motivo", "Reason")}><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={L("Escreva ou escolha abaixo", "Type or pick below")} autoFocus /></Field>
+      <div className="chips" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{quick.map((q) => <button key={q} type="button" className="btn sm" onClick={() => setReason(q)}>{q}</button>)}</div>
+    </Sheet>
+  );
+}
+
+/** Correct a payment that has no invoice yet: date, amount, method, description. */
+export function EditPayment({ payment }: { payment: Payment }) {
+  const { L, lang, toast } = useApp();
+  const [day, setDay] = useState(payment.received_on.slice(0, 10));
+  const [amount, setAmount] = useState(centsField(payment.amount_cents, lang));
+  const [method, setMethod] = useState<Method>(payment.method);
+  const [desc, setDesc] = useState(payment.description);
+  const cents = parseEuros(amount);
+  const ready = !!day && (cents ?? 0) > 0 && !!desc.trim();
+  return (
+    <Sheet title={L("Editar pagamento", "Edit Payment")} sub={payment.patient_name ?? undefined} action={L("Guardar", "Save")} disabled={!ready}
+      onAction={async () => {
+        const body: Record<string, unknown> = {};
+        if (day !== payment.received_on.slice(0, 10)) body.received_on = day;
+        if (cents !== payment.amount_cents) body.amount_cents = cents;
+        if (method !== payment.method) body.method = method;
+        if (desc.trim() !== payment.description) body.description = desc.trim();
+        if (Object.keys(body).length) await api("PATCH", `/payments/${payment.id}`, body);
+        toast(L("Pagamento atualizado", "Payment updated"));
+      }}>
+      <div className="grid3">
+        <Field label={L("Data", "Date")}><DateInput className="input" value={day} max={ymd(new Date())} onChange={(e) => setDay(e.target.value)} /></Field>
+        <Field label={L("Valor (€)", "Amount (€)")}><Money value={amount} onChange={setAmount} label={L("Valor", "Amount")} /></Field>
+        <Field label={L("Método", "Method")}>
+          <select className="input" value={method} onChange={(e) => setMethod(e.target.value as Method)}>{HAND_METHODS.map(([k, t]) => <option key={k} value={k}>{lang === "pt" ? t[0] : t[1]}</option>)}</select>
+        </Field>
+      </div>
+      <Field label={L("Descrição", "Description")}><input className="input" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
+    </Sheet>
+  );
+}
+
+/** May this person correct, delete or void the payment? The owner, or whoever recorded it, that same day (the server checks too). */
+export const canFixPayment = (c: AppCtx, p: Payment) => c.role === "owner" || (p.created_by === c.me.id && ymd(new Date(p.created_at)) === ymd(new Date()));
+
+/** Delete a payment that has no invoice (a duplicate, a mistake). Undo records it again. */
+export function deletePayment(c: AppCtx, p: Payment) {
+  const { L, lang, toast, confirm } = c;
+  confirm({
+    title: L("Apagar este pagamento?", "Delete this payment?"), text: `${p.description} · ${eur(c2e(p.amount_cents), lang)} · ${fmtDate(p.received_on, lang)}`,
+    action: L("Apagar", "Delete"), destructive: true,
+    onConfirm: () => api("DELETE", `/payments/${p.id}`).then(() => toast(L("Pagamento apagado", "Payment deleted"), () => {
+      api("POST", "/payments", { patient_id: p.patient_id, received_on: p.received_on.slice(0, 10), method: p.method, note: p.note,
+        items: [{ amount_cents: p.amount_cents, description: p.description, appointment_id: p.appointment_id, plan_id: p.plan_id, covers_month: p.covers_month }] })
+        .then(() => toast(L("Pagamento reposto", "Payment restored"))).catch((x) => toast(isErr(x) ? x.message : String(x)));
+    })).catch((x) => toast(isErr(x) ? x.message : String(x))),
+  });
+}
+
+/** The actions on one payment, the same in Finanças and in the patient's file. */
+export function paymentItems(c: AppCtx, p: Payment): CtxItem[] {
+  const { L, openSheet, toast } = c;
+  const fix = canFixPayment(c, p);
+  if (p.voided_at) {
+    return fix ? [{ label: L("Repor pagamento", "Restore Payment"), icon: <RotateCcw />, fn: () => { api("POST", `/payments/${p.id}/unvoid`).then(() => toast(L("Pagamento reposto", "Payment restored"))).catch((x) => toast(isErr(x) ? x.message : String(x))); } }] : [];
+  }
+  return [
+    ...(fix && !p.invoice_number ? [{ label: L("Editar pagamento…", "Edit Payment…"), icon: <Pencil />, fn: () => openSheet(<EditPayment payment={p} />) }] : []),
+    { label: p.invoice_number ? L("Editar fatura…", "Edit Invoice…") : L("Registar fatura…", "Add Invoice…"), icon: <FileText />, fn: () => openSheet(<InvoiceSheet payment={p} />) },
+    ...(p.invoice_file_id ? [{ label: L("Ver fatura", "View Invoice"), icon: <Eye />, fn: () => openSheet(<InvoiceViewer payment={p} />) }] : []),
+    ...(p.invoice_file_id ? [{ label: L("Descarregar PDF da fatura", "Download Invoice PDF"), icon: <Download />, fn: () => { download(p.invoice_file_id!, `${p.invoice_number.replace(/\//g, "-") || "fatura"}.pdf`).then((where) => toast(L(`Guardado em ${where}`, `Saved to ${where}`))).catch((x) => toast(isErr(x) ? x.message : String(x))); } }] : []),
+    ...(fix ? ["-" as const, p.invoice_number
+      ? { label: L("Anular pagamento…", "Void Payment…"), danger: true, fn: () => openSheet(<VoidPayment payment={p} />) }
+      : { label: L("Apagar pagamento…", "Delete Payment…"), icon: <Trash2 />, danger: true, fn: () => deletePayment(c, p) }] : []),
+  ];
+}
+
+/** How many sessions of a package were already done before it was in the app, so the next one counts right
+ *  (owner, 8 Dec 2026: "i cant tell the app which session we are in"). */
+export function SessionCountSheet({ plan }: { plan: Plan }) {
+  const { L, lang, toast } = useApp();
+  const inApp = plan.used - plan.prior_used;
+  const [next, setNext] = useState(String(plan.used + 1));
+  const n = Math.round(+next);
+  const prior = n - 1 - inApp;
+  const total = plan.sessions ?? 0;
+  const ok = Number.isFinite(n) && n >= inApp + 1 && n <= total + 1;
+  return (
+    <Sheet title={L("Em que sessão vai", "Which Session This Is")} sub={planName(plan, lang)} action={L("Guardar", "Save")} disabled={!ok}
+      onAction={async () => { await api("PATCH", `/plans/${plan.id}`, { prior_used: prior }); toast(L(`A próxima sessão conta como a ${n}.ª de ${total}`, `The next session counts as ${n} of ${total}`)); }}>
+      <Field label={L("A próxima sessão é a n.º", "The next session is number")}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input className="input num" type="number" min={inApp + 1} max={total} value={next} onChange={(e) => setNext(e.target.value)} style={{ width: 90 }} autoFocus aria-label={L("Número da próxima sessão", "Next session number")} />
+          <span className="muted">{L(`de ${total}`, `of ${total}`)}</span>
+        </div>
+      </Field>
+      <p className="small muted">{ok ? L(`Restam ${total - n + 1} ${total - n + 1 === 1 ? "sessão" : "sessões"} a contar com a próxima.${inApp ? ` ${inApp} já ${inApp === 1 ? "foi registada" : "foram registadas"} na app.` : ""}`,
+        `${total - n + 1} session${total - n + 1 === 1 ? "" : "s"} left, counting the next one.${inApp ? ` ${inApp} already recorded in the app.` : ""}`)
+        : L(`Escolha um número entre ${inApp + 1} e ${total}.`, `Choose a number from ${inApp + 1} to ${total}.`)}</p>
+    </Sheet>
+  );
+}
+
+/** "Como paga" for someone paying visit by visit: the usual price, or another price from the price list
+ *  (an institution's or a reduced price). */
+export function VisitPriceSheet({ patientId, current, name }: { patientId: string; current: string | null; name: string }) {
+  const { L, lang, toast } = useApp();
+  const { data: products } = useApi<Product[]>("/products");
+  const [v, setV] = useState(current ?? "");
+  const visits = (products ?? []).filter((p) => p.kind === "visit" && p.active);
+  const usual = visits.filter((p) => p.is_default);
+  const other = visits.filter((p) => !p.is_default);
+  return (
+    <Sheet title={L("Preço por sessão", "Price per Visit")} sub={name} action={L("Guardar", "Save")}
+      onAction={async () => { await api("PATCH", `/patients/${patientId}`, { price_product_id: v || null }); toast(L("Preço guardado", "Price saved")); }}>
+      <Field label={L("Paga cada sessão a", "Pays each visit at")}>
+        <select className="input" value={v} onChange={(e) => setV(e.target.value)} disabled={!products}>
+          <option value="">{L("Preço habitual", "Usual price")}{usual.length ? ` (${usual.map((p) => `${productName(p, lang)} ${eur(c2e(p.price_cents), lang)}`).join(", ")})` : ""}</option>
+          {other.map((p) => <option key={p.id} value={p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}</option>)}
+        </select>
+      </Field>
+      {products && other.length === 0 && <p className="small muted">{L("Para ter outro preço, crie-o em Finanças › Preços e pacotes › Novo produto › Preço de uma marcação.", "For another price, add it in Finance › Prices and Packages › New Product › Price of one appointment.")}</p>}
+      <p className="small muted">{L("Aplica-se às sessões marcadas como realizadas a partir de agora.", "Applies to sessions marked done from now on.")}</p>
     </Sheet>
   );
 }
@@ -525,7 +671,8 @@ export function ExpenseSheet({ expense }: { expense?: Expense }) {
 
 /** Owner: add or change a product in the price list. Packages already sold keep their price. */
 export function ProductSheet({ product }: { product?: Product }) {
-  const { L, lang, toast } = useApp();
+  const { L, lang, toast, confirm, closeSheet } = useApp();
+  const [usual, setUsual] = useState(!!product?.is_default);
   const [f, setF] = useState({
     kind: product?.kind ?? "pack", visit_kind: product?.visit_kind ?? "session", applies_to: product?.applies_to ?? "session",
     name_pt: product?.name_pt ?? "", name_en: product?.name_en ?? "", price: product ? centsField(product.price_cents, lang) : "",
@@ -544,12 +691,19 @@ export function ProductSheet({ product }: { product?: Product }) {
       name_pt: f.name_pt.trim(), name_en: f.name_en.trim(), price_cents: price, active: f.active, vat_exempt: f.vat_exempt,
       ...(f.kind !== "visit" ? { applies_to: f.applies_to, sessions: f.sessions ? +f.sessions : null, valid_months: f.kind === "pack" && f.valid_months ? +f.valid_months : null, shareable: f.shareable, instalments: +f.instalments || 1 } : {}),
     };
+    if (product && product.kind === "visit" && usual && !product.is_default) body.is_default = true;
     if (product) await api("PATCH", `/products/${product.id}`, body);
     else await api("POST", "/products", { ...body, kind: f.kind, ...(f.kind === "visit" ? { visit_kind: f.visit_kind } : {}) });
     toast(product ? L("Preço atualizado", "Price updated") : L("Produto criado", "Product added"));
   };
   return (
     <Sheet title={product ? L("Editar produto", "Edit Product") : L("Novo produto", "New Product")} action={L("Guardar", "Save")} onAction={submit} disabled={!ready}
+      lead={product && <button type="button" className="btn danger" onClick={() => confirm({
+        title: L(`Apagar ${productName(product, "pt")}?`, `Delete ${productName(product, "en")}?`),
+        text: L("Use quando foi criado por engano. Se já foi vendido ou é o preço de alguém, retire-o de venda em vez de apagar.", "Use this when it was added by mistake. If it was sold or is someone’s price, take it off sale instead."),
+        action: L("Apagar", "Delete"), destructive: true,
+        onConfirm: () => api("DELETE", `/products/${product.id}`).then(() => { closeSheet(); toast(L("Produto apagado", "Product deleted")); }).catch((x) => toast(isErr(x) ? x.message : String(x))),
+      })}>{L("Apagar…", "Delete…")}</button>}
       sub={product && product.kind !== "visit" ? L("Quem já comprou mantém o preço que pagou.", "People who already bought it keep the price they paid.") : undefined}>
       {!product && (
         <Field label={L("Tipo", "Type")}>
@@ -590,6 +744,13 @@ export function ProductSheet({ product }: { product?: Product }) {
       <label className="check" style={{ alignItems: "flex-start" }}><input type="checkbox" checked={f.vat_exempt} onChange={(e) => setF((x) => ({ ...x, vat_exempt: e.target.checked }))} style={{ marginTop: 3 }} />
         <span>{L("Isento de IVA", "VAT exempt")}<span className="muted small" style={{ display: "block" }}>{L("Fisioterapia com fim terapêutico, feita por fisioterapeuta (art. 9.º, n.º 1 do CIVA). Aulas de fitness pagam IVA a 23 %.", "Therapeutic physiotherapy by a physiotherapist (art. 9(1) CIVA). Fitness-style classes pay 23 % VAT.")}</span></span></label>
       {product && <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF((x) => ({ ...x, active: e.target.checked }))} />{L("À venda", "On sale")}</label>}
+      {product?.kind === "visit" && f.active && (
+        <label className="check" style={{ alignItems: "flex-start" }}><input type="checkbox" checked={usual} disabled={product.is_default} onChange={(e) => setUsual(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>{L("Preço habitual", "Usual price")}<span className="muted small" style={{ display: "block" }}>{product.is_default
+            ? L("Quem não tem outro preço paga este.", "Everyone without another price pays this one.")
+            : L("Os outros preços escolhem-se por utente, em Como paga (por exemplo, para uma instituição).", "Other prices are chosen per patient, in How they pay (for example, for an institution).")}</span></span></label>
+      )}
+      {!product && f.kind === "visit" && <p className="small muted">{L("Se já houver um preço para este tipo de marcação, este fica como preço extra: escolhe-se por utente em Como paga (por exemplo, uma instituição ou um preço reduzido).", "If this kind of appointment already has a price, this one becomes an extra price, chosen per patient in How they pay (for example, an institution or a reduced price).")}</p>}
     </Sheet>
   );
 }

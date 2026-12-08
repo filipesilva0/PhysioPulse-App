@@ -34,6 +34,8 @@ const PATIENT_FIELDS: &[(&str, K)] = &[
     ("therapist_id", K::Opt("uuid")),
     ("admin_note", K::Text),
     ("active", K::Req("boolean")),
+    // "Como paga": a per-visit price other than the usual one (an institution's or a reduced price). Null = the usual.
+    ("price_product_id", K::Opt("uuid")),
 ];
 
 // ───────── list, create, update ─────────
@@ -51,7 +53,7 @@ pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>
                   (SELECT min(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'booked' AND ap.starts_at > now()) AS next_at,
                   (SELECT max(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'done') AS last_at,
                   (SELECT json_build_object('name_pt', pp.name_pt, 'name_en', pp.name_en, 'kind', pp.kind, 'status', pp.status, 'sessions', pp.sessions,
-                          'remaining', CASE WHEN pp.kind = 'pack' THEN pp.sessions - u.used END, 'used_month', u.used_month)
+                          'remaining', CASE WHEN pp.kind = 'pack' THEN pp.sessions - u.used - pp.prior_used END, 'used_month', u.used_month)
                    FROM patient_plans pp
                    CROSS JOIN LATERAL (
                      SELECT count(*) AS used,
@@ -139,6 +141,14 @@ pub async fn duplicates(State(s): State<AppState>, a: Auth, Query(q): Query<DupQ
     Ok(Json(row.0))
 }
 
+/// "Como paga" may only name a per-visit price from the price list.
+async fn check_price(s: &AppState, body: &Map<String, Value>) -> ApiResult<()> {
+    let Some(v) = body.get("price_product_id").filter(|v| !v.is_null() && v.as_str() != Some("")) else { return Ok(()) };
+    let id: Uuid = serde_json::from_value(v.clone()).map_err(|_| AppError::BadRequest("Choose a price from the price list."))?;
+    let (ok,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM products WHERE id = $1 AND kind = 'visit')").bind(id).fetch_one(&s.pool).await?;
+    if ok { Ok(()) } else { Err(AppError::BadRequest("Choose a price from the price list.")) }
+}
+
 /// Everyone: register a patient.
 pub async fn create(State(s): State<AppState>, a: Auth, Json(mut body): Json<Map<String, Value>>) -> ApiResult<Json<Value>> {
     let name = body.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
@@ -146,6 +156,7 @@ pub async fn create(State(s): State<AppState>, a: Auth, Json(mut body): Json<Map
         return Err(AppError::BadRequest("Enter the patient’s name."));
     }
     check_nif(&s, &mut body, None).await?;
+    check_price(&s, &body).await?;
     let id = Uuid::new_v4();
     let mut tx = s.pool.begin().await?;
     sqlx::query("INSERT INTO patients (id, name, created_by) VALUES ($1, $2, $3)").bind(id).bind(&name).bind(a.staff.id).execute(&mut *tx).await?;
@@ -162,6 +173,7 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
         return Err(AppError::BadRequest("Enter the patient’s name."));
     }
     check_nif(&s, &mut body, Some(id)).await?;
+    check_price(&s, &body).await?;
     let found = update_row(&s.pool, "patients", id, sets(&body, PATIENT_FIELDS, 2)?, "updated_at = now()", "anonymised_at IS NULL").await?;
     if !found {
         return Err(AppError::NotFound);

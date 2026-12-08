@@ -45,7 +45,7 @@ const P0: [string, Product["kind"], Product["visit_kind"], Product["applies_to"]
 ];
 export const products: Product[] = P0.map(([code, kind, visit_kind, applies_to, name_pt, name_en, price_cents, sessions, valid_months, shareable, instalments, includes_assessment], i) =>
   ({ id: "prod-" + code, code, kind, visit_kind, applies_to, name_pt, name_en, price_cents, sessions, valid_months, shareable, instalments, includes_assessment, active: true, sort: i * 10,
-     vat_exempt: applies_to !== "class" }));
+     vat_exempt: applies_to !== "class", is_default: kind === "visit" }));
 
 type PlanRow = Omit<Plan, "patient_name" | "shared_with_name" | "used" | "used_month" | "remaining" | "paid_cents"> & { skipped: string[]; includes_assessment: boolean };
 const plans: PlanRow[] = [];
@@ -76,12 +76,18 @@ function pickPlan(S: PreviewState, patient: string, applies: "session" | "class"
   return plans.filter((p) => (p.patient_id === patient || p.shared_with === patient) && p.applies_to === applies && p.status === "active" && p.starts_on <= day
     && (!p.expires_on || p.expires_on >= day) && (!only || p.id === only)
     && (kind !== "assessment" || (p.includes_assessment && !S.appts.some((x) => x.plan_id === p.id && x.kind === "assessment" && x.status === "done" && x.id !== apptId)))
-    && (p.sessions == null || p.sessions > usedOf(S, p.id, p.kind === "monthly" ? ym(day) : undefined, [apptId, applies === "class" ? patient : null])))
+    && (p.sessions == null || p.sessions > (p.kind === "pack" ? p.prior_used : 0) + usedOf(S, p.id, p.kind === "monthly" ? ym(day) : undefined, [apptId, applies === "class" ? patient : null])))
     .sort((a, b) => (a.kind === "monthly" ? 0 : 1) - (b.kind === "monthly" ? 0 : 1) || (a.expires_on ?? "9999").localeCompare(b.expires_on ?? "9999"))[0]?.id ?? null;
 }
-const visitPrice = (kind: string) => products.find((p) => p.kind === "visit" && p.active && p.visit_kind === kind)?.price_cents ?? null;
+/** The patient's own per-visit price ("Como paga") when it's for this kind of appointment, else the usual price. */
+const visitPrice = (kind: string, _patient?: string): number | null => products.find((p) => p.kind === "visit" && p.active && p.is_default && p.visit_kind === kind)?.price_cents ?? null;
 
 /** Called by the schedule stand-in when appointments change status (same rules as the server). */
+const visitFor = (S: PreviewState, kind: string, patient: string) => {
+  const own = (S.patients.find((x) => x.id === patient) as { price_product_id?: string | null } | undefined)?.price_product_id;
+  const pr = own ? products.find((p) => p.id === own && p.active && p.visit_kind === kind) : undefined;
+  return pr ? pr.price_cents : visitPrice(kind);
+};
 export function moneyOnStatus(S: PreviewState, group: Appt[], status: string, auto = true) {
   for (const a of group) {
     if (status !== "done") { a.charge_cents = null; continue; }
@@ -90,14 +96,14 @@ export function moneyOnStatus(S: PreviewState, group: Appt[], status: string, au
     let plan = a.plan_id ? pickPlan(S, a.patient_id, "session", day, a.kind, a.id, a.plan_id) : null;
     if (!plan && !auto && a.plan_id) fail(400, "That package can’t be used for this appointment (used up, expired, or another kind).");
     if (!plan && auto) plan = pickPlan(S, a.patient_id, "session", day, a.kind, a.id);
-    a.plan_id = plan; a.charge_cents = plan ? null : visitPrice(a.kind);
+    a.plan_id = plan; a.charge_cents = plan ? null : visitFor(S, a.kind, a.patient_id);
   }
 }
 export function moneyOnAttended(S: PreviewState, a: Appt, pid: string, attended: boolean) {
   const x = a.attendees.find((y) => y.patient_id === pid); if (!x) return;
   if (!attended) { x.charge_cents = null; return; }
   const plan = pickPlan(S, pid, "class", ymd(new Date(a.starts_at)), "class", a.id);
-  x.plan_id = plan; x.charge_cents = plan ? null : visitPrice("class");
+  x.plan_id = plan; x.charge_cents = plan ? null : visitFor(S, "class", pid);
 }
 const live = (p: (typeof payments)[number]) => !p.voided_at;
 export const paidFor = (appt: string, patient: string | null) => payments.filter((p) => live(p) && p.appointment_id === appt && (!patient || p.patient_id === patient)).reduce((t, p) => t + p.amount_cents, 0);
@@ -138,7 +144,7 @@ export const listPlan = (S: PreviewState, pid: string) => {
   return { name_pt: p.name_pt, name_en: p.name_en, kind: p.kind, status: p.status, remaining: o.remaining, sessions: p.sessions, used_month: o.used_month };
 };
 const planOut = (S: PreviewState, p: PlanRow): Plan => {
-  const used = usedOf(S, p.id);
+  const used = usedOf(S, p.id) + (p.kind === "pack" ? p.prior_used : 0);
   return { ...p, patient_name: S.patients.find((x) => x.id === p.patient_id)?.name ?? "", shared_with_name: p.shared_with ? S.patients.find((x) => x.id === p.shared_with)?.name ?? null : null,
     used, used_month: usedOf(S, p.id, ym(new Date())), remaining: p.kind === "pack" ? (p.sessions ?? 0) - used : null,
     paid_cents: payments.filter((x) => live(x) && x.plan_id === p.id).reduce((t, x) => t + x.amount_cents, 0) };
@@ -175,7 +181,7 @@ export function moneySeed(S: PreviewState) {
     const p: PlanRow = { id: uid(), patient_id: pid, product_id: pr.id, kind: pr.kind as "pack", applies_to: pr.applies_to, name_pt: pr.name_pt, name_en: pr.name_en, price_cents: pr.price_cents,
       sessions: pr.sessions, instalments: pr.instalments, shareable: pr.shareable, shared_with: share, starts_on: ymd(starts),
       expires_on: pr.valid_months ? ymd(addDays(new Date(starts.getFullYear(), starts.getMonth() + pr.valid_months, starts.getDate()), -1)) : null,
-      status: "active", ended_on: null, note: "", skipped: [], includes_assessment: pr.includes_assessment };
+      status: "active", ended_on: null, note: "", skipped: [], includes_assessment: pr.includes_assessment, prior_used: 0 };
     plans.push(p); return p;
   };
   const p1 = sell("p1", "pack10", addDays(t, -21));
@@ -242,17 +248,38 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
   const ai = previewAi(method, path, body, m, S, { products, expenses, pay, staff: STAFF, totals });
   if (ai !== undefined) return ai;
 
+  const fixer = (py: (typeof payments)[number]) => {
+    if (S.role() !== "owner" && !(py.created_by === S.me().id && py.created_at.slice(0, 10) === new Date().toISOString().slice(0, 10))) fail(403, m("A sua função não permite fazer isto.", "Your role doesn’t allow this."));
+  };
   switch (key) {
     case "GET /products": return products.filter((x) => x.active || q.get("all") === "true").sort((a, c) => Number(c.active) - Number(a.active) || a.sort - c.sort);
     case "POST /products": {
       owner();
       const pr: Product = { id: uid(), code: "p-" + uid().slice(0, 8), kind: b.kind as Product["kind"], visit_kind: (b.visit_kind ?? null) as Product["visit_kind"], applies_to: (b.applies_to ?? "session") as Product["applies_to"],
         name_pt: str(b.name_pt), name_en: str(b.name_en), price_cents: Number(b.price_cents), sessions: (b.sessions as number) ?? null, valid_months: (b.valid_months as number) ?? null,
-        shareable: !!b.shareable, instalments: Number(b.instalments ?? 1), includes_assessment: false, active: true, sort: 1000, vat_exempt: b.vat_exempt !== false };
-      if (pr.kind === "visit" && products.some((x) => x.kind === "visit" && x.active && x.visit_kind === pr.visit_kind)) fail(409, m("Já existe um preço para este tipo de marcação. Altere esse.", "There’s already a price for this kind of appointment. Change that one instead."));
+        shareable: !!b.shareable, instalments: Number(b.instalments ?? 1), includes_assessment: false, active: true, sort: 1000, vat_exempt: b.vat_exempt !== false,
+        is_default: false };
+      pr.is_default = pr.kind === "visit" && !products.some((x) => x.kind === "visit" && x.active && x.is_default && x.visit_kind === pr.visit_kind);
       products.push(pr); return { id: pr.id, code: pr.code };
     }
-    case "PATCH /products/:id": { owner(); const pr = products.find((x) => x.id === id) ?? fail(404, "Not found"); Object.assign(pr, b); S.audit("product.updated", null); return { ok: true }; }
+    case "PATCH /products/:id": {
+      owner(); const pr = products.find((x) => x.id === id) ?? fail(404, "Not found");
+      const wasDefault = pr.is_default;
+      Object.assign(pr, b);
+      if (pr.kind === "visit") {
+        if (b.is_default === true) for (const x of products) x.is_default = x.kind === "visit" && x.visit_kind === pr.visit_kind ? x.id === pr.id : x.is_default;
+        if (b.active === false && wasDefault) { pr.is_default = false; const nx = products.find((x) => x.kind === "visit" && x.active && x.visit_kind === pr.visit_kind); if (nx) nx.is_default = true; }
+      }
+      S.audit("product.updated", null); return { ok: true };
+    }
+    case "DELETE /products/:id": {
+      owner(); const pr = products.find((x) => x.id === id) ?? fail(404, "Not found");
+      if (plans.some((x) => x.product_id === pr.id) || S.patients.some((x) => (x as { price_product_id?: string | null }).price_product_id === pr.id))
+        fail(409, m("Este produto já foi vendido ou é o preço de alguém, por isso fica nos registos. Retire-o de venda.", "This product has been sold or is someone’s price, so it stays in the records. Take it off sale instead."));
+      products.splice(products.indexOf(pr), 1);
+      if (pr.kind === "visit" && pr.is_default) { const nx = products.find((x) => x.kind === "visit" && x.active && x.visit_kind === pr.visit_kind); if (nx) nx.is_default = true; }
+      S.audit("product.deleted", null); return { ok: true };
+    }
 
     case "GET /patients/:id/money": {
       const o = owed(S, id);
@@ -268,7 +295,8 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
       const pl: PlanRow = { id: uid(), patient_id: id, product_id: pr.id, kind: pr.kind as "pack", applies_to: pr.applies_to, name_pt: pr.name_pt, name_en: pr.name_en, price_cents: pr.price_cents, sessions: pr.sessions,
         instalments: pr.instalments, shareable: pr.shareable, shared_with: (b.shared_with as string) || null, starts_on: start,
         expires_on: pr.kind === "pack" && pr.valid_months ? ymd(addDays(new Date(sd.getFullYear(), sd.getMonth() + pr.valid_months, sd.getDate()), -1)) : null,
-        status: "active", ended_on: null, note: "", skipped: [], includes_assessment: pr.includes_assessment };
+        status: "active", ended_on: null, note: "", skipped: [], includes_assessment: pr.includes_assessment, prior_used: Number(b.prior_used ?? 0) };
+      if (pl.prior_used && (pl.kind !== "pack" || pl.prior_used >= (pl.sessions ?? 0))) fail(400, m("São mais sessões do que o pacote tem.", "That’s more sessions than the package has."));
       plans.push(pl);
       let attached = 0;
       for (const a of S.appts.filter((x) => x.patient_id === id && x.status === "done" && !x.plan_id && (x.charge_cents ?? 0) > 0 && !x.charge_waived && ["session", "assessment"].includes(x.kind) && ymd(new Date(x.starts_at)) >= start && !paidFor(x.id, id)).sort((a2, c) => a2.starts_at.localeCompare(c.starts_at)))
@@ -282,14 +310,14 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
       const start = str(b.starts_on) || today(); const sd = new Date(start + "T12:00:00");
       if (Math.abs(sd.getTime() - Date.now()) > 92 * 864e5) fail(400, m("Escolha uma data de início entre o último mês e os próximos três meses.", "Choose a start date within the last month or the next three months."));
       if (b.keep_old && old.kind !== "pack") fail(400, m("Só um pacote pode continuar ao lado do novo plano.", "Only a package can be kept alongside the new plan."));
-      const left = old.kind === "pack" && old.sessions != null ? Math.max(0, old.sessions - usedOf(S, old.id)) : 0;
+      const left = old.kind === "pack" && old.sessions != null ? Math.max(0, old.sessions - usedOf(S, old.id) - old.prior_used) : 0;
       const carry = !!b.carry && old.kind === "pack" && pr.kind === "pack" && old.applies_to === pr.applies_to && pr.sessions != null && left > 0;
       const keep = !!b.keep_old && !carry;
       if (!keep) { old.status = "ended"; const e = ymd(addDays(sd, -1)); old.ended_on = e < old.starts_on ? old.starts_on : e; }
       const pl: PlanRow = { id: uid(), patient_id: old.patient_id, product_id: pr.id, kind: pr.kind as "pack", applies_to: pr.applies_to, name_pt: pr.name_pt, name_en: pr.name_en, price_cents: pr.price_cents,
         sessions: pr.sessions != null && carry ? pr.sessions + left : pr.sessions, instalments: pr.instalments, shareable: pr.shareable, shared_with: pr.shareable ? old.shared_with : null, starts_on: start,
         expires_on: pr.kind === "pack" && pr.valid_months ? ymd(addDays(new Date(sd.getFullYear(), sd.getMonth() + pr.valid_months, sd.getDate()), -1)) : null,
-        status: "active", ended_on: null, note: carry ? `Inclui ${left} ${left === 1 ? "sessão" : "sessões"} do ${old.name_pt}.` : "", skipped: [], includes_assessment: pr.includes_assessment };
+        status: "active", ended_on: null, note: carry ? `Inclui ${left} ${left === 1 ? "sessão" : "sessões"} do ${old.name_pt}.` : "", skipped: [], includes_assessment: pr.includes_assessment, prior_used: 0 };
       plans.push(pl);
       S.audit("plan.changed", old.patient_id); return { id: pl.id, carried: carry ? left : 0, kept_old: keep };
     }
@@ -299,6 +327,11 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
       if (b.status === "paused") { if (pl.kind !== "monthly") fail(400, m("Só os planos mensais podem ficar em pausa. Termine o pacote.", "Only monthly plans can be paused. End a package instead.")); pl.status = "paused"; if (!payments.some((x) => live(x) && x.plan_id === pl.id && x.covers_month === cur + "-01")) pl.skipped.push(cur); }
       if (b.status === "active") { pl.status = "active"; pl.ended_on = null; pl.skipped = pl.skipped.filter((x) => x !== cur); }
       if (b.status === "ended") { pl.status = "ended"; pl.ended_on = today(); }
+      if (b.prior_used !== undefined) {
+        const n = Number(b.prior_used);
+        if (pl.kind !== "pack" || !(n >= 0) || n + usedOf(S, pl.id) > (pl.sessions ?? 0)) fail(400, m("São mais sessões do que o pacote tem.", "That’s more sessions than the package has."));
+        pl.prior_used = n; S.audit("plan.updated", pl.patient_id);
+      }
       if (b.status === "cancelled") { const o = planOut(S, pl); if (o.used || o.paid_cents) fail(409, m("Este pacote já foi usado ou pago, por isso não pode ser anulado. Termine-o.", "This package has been used or paid, so it can’t be cancelled. End it instead.")); pl.status = "cancelled"; }
       if ("shared_with" in b) pl.shared_with = (b.shared_with as string) || null;
       S.audit("plan.updated", pl.patient_id); return { ok: true };
@@ -331,10 +364,32 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
       S.audit("payment.recorded", (b.patient_id as string) || null, `${b.method} x${ids.length}`);
       return { ids, numbers };
     }
+    case "DELETE /payments/:id": {
+      const py = payments.find((x) => x.id === id) ?? fail(404, "Not found");
+      fixer(py);
+      if (py.invoice_number) fail(409, m("Este pagamento tem fatura, por isso não pode ser apagado. Anule-o.", "This payment has an invoice, so it can’t be deleted. Void it instead."));
+      open(py.received_on);
+      payments.splice(payments.indexOf(py), 1); S.audit("payment.deleted", py.patient_id); return { ok: true };
+    }
+    case "POST /payments/:id/unvoid": {
+      const py = payments.find((x) => x.id === id) ?? fail(404, "Not found");
+      fixer(py); open(py.received_on);
+      if (!py.voided_at) fail(409, m("Este pagamento não está anulado.", "This payment isn’t voided."));
+      py.voided_at = null; py.void_reason = ""; S.audit("payment.unvoided", py.patient_id); return { ok: true };
+    }
     case "PATCH /payments/:id": {
       const py = payments.find((x) => x.id === id) ?? fail(404, "Not found");
       if (py.voided_at) fail(409, m("Este pagamento foi anulado.", "This payment was voided."));
       open(py.received_on);
+      if (b.received_on !== undefined || b.amount_cents !== undefined || b.method !== undefined || b.description !== undefined) {
+        fixer(py);
+        if (py.invoice_number) fail(409, m("Este pagamento tem fatura, por isso não pode ser alterado. Anule-o e registe-o de novo.", "This payment has an invoice, so it can’t be changed. Void it and record it again."));
+        if (b.received_on !== undefined) { if (str(b.received_on) > today()) fail(400, m("A data do pagamento não pode ser no futuro.", "The payment date can’t be in the future.")); open(str(b.received_on)); py.received_on = str(b.received_on); }
+        if (b.amount_cents !== undefined) { if (!(Number(b.amount_cents) > 0)) fail(400, m("Indique o valor.", "Enter the amount.")); py.amount_cents = Number(b.amount_cents); }
+        if (b.method !== undefined) py.method = b.method as Payment["method"];
+        if (b.description !== undefined) py.description = str(b.description).trim();
+        S.audit("payment.corrected", py.patient_id);
+      }
       if (typeof b.invoice_number === "string") { py.invoice_number = b.invoice_number.trim(); py.invoiced_at = py.invoice_number ? py.invoiced_at ?? new Date().toISOString() : null; }
       if (b.invoice_file_id) py.invoice_file_id = b.invoice_file_id as string;
       return { ok: true };
@@ -342,7 +397,7 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
     case "POST /payments/:id/void": {
       const py = payments.find((x) => x.id === id) ?? fail(404, "Not found");
       if (!str(b.reason)) fail(400, m("Indique porque está a anular.", "Say why it’s being voided."));
-      if (S.role() !== "owner" && !(py.created_by === S.me().id && py.created_at.slice(0, 10) === new Date().toISOString().slice(0, 10))) fail(403, m("A sua função não permite fazer isto.", "Your role doesn’t allow this."));
+      fixer(py);
       if (py.voided_at) fail(409, m("Este pagamento já foi anulado.", "This payment was already voided."));
       open(py.received_on);
       py.voided_at = new Date().toISOString(); py.void_reason = str(b.reason); S.audit("payment.voided", py.patient_id); return { ok: true };

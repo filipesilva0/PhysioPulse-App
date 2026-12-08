@@ -66,7 +66,8 @@ struct AppointmentView: View {
                     if me?.isClinical == true {
                         Button { composing = true } label: { Label(L("Nota de evolução…", "Progress Note…"), systemImage: "square.and.pencil") }
                     }
-                    if me?.canRecord == true && a.status == "booked" && Calendar.current.isDateInToday(a.start) && a.end > Date() {
+                    // Also after its hour and once marked done: a session is often recorded (or dictated) afterwards (owner, 8 Dec 2026).
+                    if me?.canRecord == true && (a.status == "booked" || a.status == "done") && (Calendar.current.isDateInToday(a.start) || a.start < Date()) {
                         Button { recordAsk = true } label: { Label(L("Gravar esta sessão…", "Record This Session…"), systemImage: "mic") }
                             .disabled(model.recorder.isActive)
                     }
