@@ -16,6 +16,14 @@ export interface PatientRow {
   active: boolean; therapist_id: string | null; therapist_name: string | null; next_at: string | null; last_at: string | null;
   /** The plan in use (server 0.25+; older servers leave it out). */
   plan?: ListPlan | null;
+  /** Institutions (server 0.28+): a school or care home that sends several children, and the children's link to it. */
+  kind?: PatientKind; institution_id?: string | null; institution_name?: string | null; members?: number | null;
+}
+export type PatientKind = "person" | "institution";
+/** A child on an institution's file. */
+export interface Member {
+  id: string; number: number; name: string; birth_date: string | null; active: boolean; bill_to_institution: boolean;
+  therapist_id: string | null; therapist_name: string | null; next_at: string | null; last_at: string | null;
 }
 /** The patient's main plan in the list: name, kind and (server permitting) what's left. */
 export interface ListPlan { name_pt: string; name_en: string; kind: "pack" | "monthly"; status: "active" | "paused"; remaining?: number | null; sessions?: number | null; used_month?: number }
@@ -25,6 +33,8 @@ export interface PatientRec {
   phone: string | null; email: string | null; address: string | null; guardian_name: string | null; guardian_phone: string | null;
   lang: Lang; reminders: "sms" | "email" | "none"; therapist_id: string | null; therapist_name: string | null; admin_note: string;
   active: boolean; anonymised_at: string | null; created_at: string; updated_at: string;
+  /** Server 0.28+. An institution uses guardian_name/guardian_phone for its contact person. */
+  kind?: PatientKind; institution_id?: string | null; bill_to_institution?: boolean;
 }
 
 export interface Region { region: string; symptoms: string[]; notes: string }
@@ -83,6 +93,9 @@ export interface PatientFile {
   anamnesis?: Anamnesis | null; notes?: Note[]; tests?: TestResult[]; documents?: DocumentRow[];
   /** Packages and plans in use (active or paused); server 0.25+. */
   plans?: Plan[];
+  /** A child's institution, and an institution's children (server 0.28+). */
+  institution?: { id: string; number: number; name: string; phone: string | null; email: string | null } | null;
+  members?: Member[];
 }
 
 export type ApptKind = "session" | "assessment" | "class" | "home" | "block";

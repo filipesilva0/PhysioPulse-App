@@ -34,12 +34,15 @@ const PATIENT_FIELDS: &[(&str, K)] = &[
     ("therapist_id", K::Opt("uuid")),
     ("admin_note", K::Text),
     ("active", K::Req("boolean")),
+    ("kind", K::Req("text")),
+    ("institution_id", K::Opt("uuid")),
+    ("bill_to_institution", K::Req("boolean")),
 ];
 
 // ───────── list, create, update ─────────
 
 #[derive(Deserialize)]
-pub struct ListQuery { q: Option<String>, include_inactive: Option<bool>, limit: Option<i64>, offset: Option<i64>, id: Option<Uuid> }
+pub struct ListQuery { q: Option<String>, include_inactive: Option<bool>, limit: Option<i64>, offset: Option<i64>, id: Option<Uuid>, kind: Option<String> }
 
 /// Everyone: the patient list (contacts only). Search by name, number, phone, email or NIF.
 pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
@@ -47,7 +50,8 @@ pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>
     let row: (Value,) = sqlx::query_as(
         "SELECT COALESCE(json_agg(x ORDER BY lower(x.name)), '[]') FROM (
            SELECT p.id, p.number, p.name, p.birth_date, p.phone, p.email, p.active, p.therapist_id,
-                  st.name AS therapist_name,
+                  st.name AS therapist_name, p.kind, p.institution_id, inst.name AS institution_name,
+                  CASE WHEN p.kind = 'institution' THEN (SELECT count(*) FROM patients m WHERE m.institution_id = p.id AND m.deleted_at IS NULL AND m.active) END AS members,
                   (SELECT min(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'booked' AND ap.starts_at > now()) AS next_at,
                   (SELECT max(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'done') AS last_at,
                   (SELECT json_build_object('name_pt', pp.name_pt, 'name_en', pp.name_en, 'kind', pp.kind, 'status', pp.status, 'sessions', pp.sessions,
@@ -60,13 +64,15 @@ pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>
                            UNION ALL SELECT ap.starts_at FROM class_attendees ca JOIN appointments ap ON ap.id = ca.appointment_id WHERE ca.plan_id = pp.id AND ca.attended) z) u
                    WHERE pp.patient_id = p.id AND pp.status IN ('active', 'paused')
                    ORDER BY (pp.status = 'active') DESC, (pp.kind = 'monthly') DESC, pp.created_at DESC LIMIT 1) AS plan
-           FROM patients p LEFT JOIN staff st ON st.id = p.therapist_id
-           WHERE ($1 = '' OR lower(p.name) LIKE '%' || $1 || '%' OR p.number::text = $1
+           FROM patients p LEFT JOIN staff st ON st.id = p.therapist_id LEFT JOIN patients inst ON inst.id = p.institution_id
+           WHERE ($1 = '' OR lower(p.name) LIKE '%' || $1 || '%' OR p.number::text = $1 OR lower(COALESCE(inst.name, '')) LIKE '%' || $1 || '%'
                   OR replace(COALESCE(p.phone,''), ' ', '') LIKE '%' || replace($1, ' ', '') || '%'
                   OR lower(COALESCE(p.email,'')) LIKE '%' || $1 || '%' OR COALESCE(p.nif,'') = replace($1, ' ', ''))
              AND (p.active OR $2 OR $5::uuid IS NOT NULL) AND p.deleted_at IS NULL AND ($5::uuid IS NULL OR p.id = $5)
+             AND ($7 = '' OR p.kind = $7)
            ORDER BY lower(p.name), p.number LIMIT $3 OFFSET $4) x")
         .bind(&term).bind(q.include_inactive.unwrap_or(false)).bind(q.limit.unwrap_or(500).clamp(1, 2000)).bind(q.offset.unwrap_or(0).clamp(0, 1_000_000)).bind(q.id).bind(super::schedule::tz())
+        .bind(q.kind.filter(|k| k == "person" || k == "institution").unwrap_or_default())
         .fetch_one(&s.pool).await?;
     // The list holds names and contacts: record that it was read (never the search text).
     let n = row.0.as_array().map(|v| v.len()).unwrap_or(0);
@@ -100,6 +106,52 @@ async fn check_nif(s: &AppState, body: &mut Map<String, Value>, me: Option<Uuid>
         .bind(&nif).bind(me).fetch_optional(&s.pool).await?;
     if let Some((id, number, name)) = other {
         return Err(AppError::ConflictWith("duplicate_nif", "There’s already a patient with this NIF. Open that file instead.", json!({ "id": id, "number": number, "name": name })));
+    }
+    Ok(())
+}
+
+/// Institutions (8 Dec 2026): a school or care home that sends several children. Checks `kind` and `institution_id`
+/// in a create/update body: an institution can't belong to another one, a child can only point at an institution,
+/// and an institution with children linked can't become a person.
+async fn check_institution(s: &AppState, body: &mut Map<String, Value>, me: Option<Uuid>) -> ApiResult<()> {
+    let current: Option<String> = match me {
+        Some(id) => sqlx::query_scalar("SELECT kind FROM patients WHERE id = $1").bind(id).fetch_optional(&s.pool).await?,
+        None => None,
+    };
+    let kind = match body.get("kind") {
+        None => current.clone().unwrap_or_else(|| "person".into()),
+        Some(v) => match v.as_str() {
+            Some(k @ ("person" | "institution")) => k.to_string(),
+            _ => return Err(AppError::BadRequest("Choose a person or an institution.")),
+        },
+    };
+    if kind == "institution" {
+        body.insert("institution_id".into(), Value::Null);
+        body.remove("birth_date");
+        body.remove("sex");
+        if current.as_deref() == Some("person") {
+            if let Some(id) = me {
+                let n: i64 = sqlx::query_scalar("SELECT count(*) FROM appointments WHERE patient_id = $1 AND status = 'booked' AND starts_at > now()")
+                    .bind(id).fetch_one(&s.pool).await?;
+                if n > 0 {
+                    return Err(AppError::BadRequest("This file has appointments booked. Move them to the children’s own files first."));
+                }
+            }
+        }
+    } else if current.as_deref() == Some("institution") {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM patients WHERE institution_id = $1 AND deleted_at IS NULL").bind(me).fetch_one(&s.pool).await?;
+        if n > 0 {
+            return Err(AppError::BadRequest("This institution has children linked to it. Unlink them first."));
+        }
+    }
+    if let Some(inst) = body.get("institution_id").and_then(Value::as_str).filter(|x| !x.is_empty()) {
+        let inst = Uuid::parse_str(inst).map_err(|_| AppError::BadRequest("Choose the institution."))?;
+        if Some(inst) == me {
+            return Err(AppError::BadRequest("Choose the institution."));
+        }
+        let ok: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM patients WHERE id = $1 AND kind = 'institution' AND deleted_at IS NULL AND anonymised_at IS NULL")
+            .bind(inst).fetch_optional(&s.pool).await?;
+        ok.ok_or(AppError::BadRequest("Choose the institution."))?;
     }
     Ok(())
 }
@@ -146,6 +198,7 @@ pub async fn create(State(s): State<AppState>, a: Auth, Json(mut body): Json<Map
         return Err(AppError::BadRequest("Enter the patient’s name."));
     }
     check_nif(&s, &mut body, None).await?;
+    check_institution(&s, &mut body, None).await?;
     let id = Uuid::new_v4();
     let mut tx = s.pool.begin().await?;
     sqlx::query("INSERT INTO patients (id, name, created_by) VALUES ($1, $2, $3)").bind(id).bind(&name).bind(a.staff.id).execute(&mut *tx).await?;
@@ -162,6 +215,7 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
         return Err(AppError::BadRequest("Enter the patient’s name."));
     }
     check_nif(&s, &mut body, Some(id)).await?;
+    check_institution(&s, &mut body, Some(id)).await?;
     let found = update_row(&s.pool, "patients", id, sets(&body, PATIENT_FIELDS, 2)?, "updated_at = now()", "anonymised_at IS NULL").await?;
     if !found {
         return Err(AppError::NotFound);
@@ -190,6 +244,14 @@ const FILE_BASE: &str = "
     SELECT json_build_object(
       'patient', (SELECT to_jsonb(p) - 'created_by' || jsonb_build_object('therapist_name', st.name)
                   FROM patients p LEFT JOIN staff st ON st.id = p.therapist_id WHERE p.id = $1 AND p.deleted_at IS NULL),
+      'institution', (SELECT json_build_object('id', i.id, 'number', i.number, 'name', i.name, 'phone', i.phone, 'email', i.email)
+                  FROM patients c JOIN patients i ON i.id = c.institution_id WHERE c.id = $1),
+      'members', (SELECT COALESCE(json_agg(x ORDER BY lower(x.name)), '[]') FROM (
+                   SELECT m.id, m.number, m.name, m.birth_date, m.active, m.bill_to_institution, m.therapist_id, st.name AS therapist_name,
+                          (SELECT min(ap.starts_at) FROM appointments ap WHERE ap.patient_id = m.id AND ap.status = 'booked' AND ap.starts_at > now()) AS next_at,
+                          (SELECT max(ap.starts_at) FROM appointments ap WHERE ap.patient_id = m.id AND ap.status = 'done') AS last_at
+                   FROM patients m LEFT JOIN staff st ON st.id = m.therapist_id
+                   WHERE m.institution_id = $1 AND m.deleted_at IS NULL) x),
       'consents', (SELECT COALESCE(json_agg(json_build_object(
                      'id', c.id, 'kind', c.kind, 'granted', c.granted, 'signed_by_name', c.signed_by_name,
                      'signed_at', c.signed_at, 'expires_on', c.expires_on, 'revoked_at', c.revoked_at,
@@ -262,8 +324,12 @@ pub async fn get_file(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>) 
 }
 
 async fn exists(s: &AppState, id: Uuid) -> ApiResult<()> {
-    let r: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM patients WHERE id = $1 AND anonymised_at IS NULL").bind(id).fetch_optional(&s.pool).await?;
-    r.map(|_| ()).ok_or(AppError::NotFound)
+    let r: Option<(String,)> = sqlx::query_as("SELECT kind FROM patients WHERE id = $1 AND anonymised_at IS NULL").bind(id).fetch_optional(&s.pool).await?;
+    match r {
+        None => Err(AppError::NotFound),
+        Some((k,)) if k == "institution" => Err(AppError::BadRequest("An institution has no clinical record. Open the child’s own file.")),
+        Some(_) => Ok(()),
+    }
 }
 
 /// Which patient a row belongs to (for role checks and the access log).

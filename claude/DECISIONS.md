@@ -347,3 +347,6 @@ Owner (sign-in screen on Windows: "Não foi possível contactar o servidor"): "i
 - The app keeps the server's other addresses (its public https address from `/status`, and addresses used before) and switches when the saved one gives no answer (Claude's call).
 - Cache: **in memory only** while signed in, never on disk (Claude's call, keeping 3 Nov "no offline mode" and the iPhone's "nothing cached on disk"); one bar says the server is out of reach. Ask the owner before ever caching patient data on disk.
 - Loading placeholders shaped like the rows they stand for; the hand in the sign-in line centred; on Windows the PT/EN switch sits before the window buttons.
+
+## 8 Dec 2026 — Institutions
+Owner: "not all the patients i have are actual patients, some are institutions with multiple kids coming to me". Claude chose (owner may revise): an institution is its own kind of file in Utentes (not a patient, no clinical record, never booked); each child keeps their own file and notes and links to it; by default the institution pays for the child's sessions and its packages work for all its children; per child this can be switched to "the family pays".

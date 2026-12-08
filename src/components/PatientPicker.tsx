@@ -5,7 +5,7 @@ import { Search, X } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { useApi, type PatientRow } from "../lib/data";
 
-export function PatientPicker({ value, onChange, onLoad, exclude, label, placeholder, autoFocus, emptyLabel }: {
+export function PatientPicker({ value, onChange, onLoad, exclude, label, placeholder, autoFocus, emptyLabel, kind }: {
   /** The chosen patient's id ("" = none). */
   value: string;
   onChange: (p: PatientRow | null) => void;
@@ -18,6 +18,8 @@ export function PatientPicker({ value, onChange, onLoad, exclude, label, placeho
   autoFocus?: boolean;
   /** Shown instead of "Change" when clearing means something (e.g. "No patient (walk-in)"). */
   emptyLabel?: string;
+  /** Only people (bookings, classes) or only institutions. */
+  kind?: "person" | "institution";
 }) {
   const { L } = useApp();
   const id = useId();
@@ -32,7 +34,7 @@ export function PatientPicker({ value, onChange, onLoad, exclude, label, placeho
   const { data: one } = useApi<PatientRow[]>(value && picked?.id !== value ? `/patients?id=${value}` : null);
   useEffect(() => { if (one?.[0]) { setPicked(one[0]); onLoad?.(one[0]); } }, [one]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!value) setPicked(null); }, [value]);
-  const { data: found, loading } = useApi<PatientRow[]>(dq && !value ? `/patients?q=${encodeURIComponent(dq)}&limit=8` : null);
+  const { data: found, loading } = useApi<PatientRow[]>(dq && !value ? `/patients?q=${encodeURIComponent(dq)}&limit=8${kind ? `&kind=${kind}` : ""}` : null);
   const list = (found ?? []).filter((p) => !exclude?.has(p.id));
   useEffect(() => setHi(0), [dq]);
 
@@ -75,7 +77,7 @@ export function PatientPicker({ value, onChange, onLoad, exclude, label, placeho
             <div key={p.id} id={`${id}-${p.id}`} role="option" aria-selected={i === hi} className={`mi ${i === hi ? "hi" : ""}`}
               onMouseDown={(e) => { e.preventDefault(); choose(p); }} onMouseEnter={() => setHi(i)}>
               <span className="grow">{p.name}{!p.active && <span className="muted"> · {L("inativo", "inactive")}</span>}</span>
-              <span className="sub2">n.º {p.number}{p.phone ? ` · ${p.phone}` : ""}</span>
+              <span className="sub2">n.º {p.number}{p.institution_name ? ` · ${p.institution_name}` : ""}{p.phone ? ` · ${p.phone}` : ""}</span>
             </div>
           ))}
           {list.length === 8 && <div className="none">{L("Escreva mais para afinar a procura.", "Type more to narrow the search.")}</div>}

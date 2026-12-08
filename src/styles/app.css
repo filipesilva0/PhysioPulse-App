@@ -1424,3 +1424,11 @@ fieldset.radios legend { font-size: var(--fs-sub); color: var(--text2); margin-b
 .skel-row { display: grid; grid-template-columns: 52px 1fr 120px; gap: 16px; align-items: center; height: 44px; border-bottom: .5px solid var(--line); }
 .skel-row .skel { margin: 0; height: 11px; }
 .skel-row .skel.short { width: 70%; }
+
+/* Institutions (8 Dec 2026): a rounded square with a building, so a school never reads as a person. */
+.avatar.inst { border-radius: 8px; }
+.avatar.inst svg { width: 15px; height: 15px; }
+.avatar.md.inst { border-radius: 11px; }
+.avatar.md.inst svg { width: 21px; height: 21px; }
+/* A row that opens something, with a ⋯ button beside it (a button can't hold a button). */
+.row .row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: default; }
