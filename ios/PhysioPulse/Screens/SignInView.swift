@@ -99,7 +99,7 @@ struct SignInView: View {
                 if server != nil { Task { await refreshClinic() } }
                 if Demo.on {
                     if Demo.arg("-demoStep") == "signup" { step = .signup }
-                    email = Demo.arg("-demoStep") == "signup" ? "" : "filipa@clinica.pt"
+                    if Demo.arg("-demoStep") != "signup" { email = "filipa@clinica.pt"; password = "demonstração" } else { email = "" }
                 }
             }
         }
@@ -109,7 +109,7 @@ struct SignInView: View {
 
     private var header: some View {
         VStack(spacing: 10) {
-            BrandMark(height: compact ? 34 : 44)
+            BrandMark(height: compact ? 36 : 52)
                 .padding(.bottom, 14)
             Text(title)
                 .font(.title2.weight(.semibold))
@@ -569,7 +569,7 @@ struct LockView: View {
     var body: some View {
         let b = biometry
         VStack(spacing: 0) {
-            BrandMark(height: 44)
+            BrandMark(height: 52)
                 .padding(.top, 56)
             Spacer()
             if let u = model.user {
