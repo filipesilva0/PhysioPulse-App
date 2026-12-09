@@ -363,3 +363,8 @@ Owner: "ill eventually want to do a full redesign of the anamnese page, as its w
 
 ## 8 Dec 2026 — Institutions
 Owner: "not all the patients i have are actual patients, some are institutions with multiple kids coming to me". Claude chose (owner may revise): an institution is its own kind of file in Utentes (not a patient, no clinical record, never booked); each child keeps their own file and notes and links to it; by default the institution pays for the child's sessions and its packages work for all its children; per child this can be switched to "the family pays".
+
+## 8 Dec 2026 — the public website looks like the apps; dark mode is graphite
+- Owner: "redesign the clinics website so it looks more like the apps, and less ai". Claude's version (Foco column, the iPhone's sage accent, system font; DESIGN.md › The public website): owner chose **Ship it**.
+- Dark mode: "dark mode cant actually be pitch black", then "i dont like that color at all" about the green-tinted #141916. Shown graphite (Mac app), warm charcoal and slate blue: owner picked **graphite, like the Mac app** (#1E1E1F page, #2A2A2C rows, #323234 fields; sage accent kept).
+- Then: "essentially, everything has to be concordant, all apps and the website". Asked sage vs the Mac's green: owner picked **the Mac's bright green everywhere** (#1E7F4E / dark #4FD18B). Website and iPhone move to it; dark surfaces graphite everywhere. Owner also: "merge only when all current tasks are done, do one big update".

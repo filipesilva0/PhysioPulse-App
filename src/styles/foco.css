@@ -315,6 +315,9 @@
 /* Sign-in in the Foco green (critique 12): the same cut-out pulse line the owner chose on 12 Nov, in the app's
    one accent instead of the old brand teal, so the first screen matches the app behind it. */
 .login { --brand: var(--teal); }
+/* Sign-in paper in dark: the Mac's graphite, as on the website and iPhone (owner: everything concordant, 8 Dec 2026). */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .login { --paper: #1E1E1F; } }
+:root[data-theme="dark"] .login { --paper: #1E1E1F; }
 .login .btn.pri { color: var(--on-a); }
 
 /* Pop-up buttons show their ⌃⌄ indicator (critique 18; HIG: a pop-up button always shows it, or it reads as a
