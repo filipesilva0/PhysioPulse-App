@@ -17,7 +17,7 @@ struct PatientsView: View {
                             if p.isInstitution {
                                 Image(systemName: "building.2")
                                     .font(.body)
-                                    .foregroundStyle(Theme.sage)
+                                    .foregroundStyle(Theme.accent)
                                     .frame(width: 28)
                                     .accessibilityHidden(true)
                             }
