@@ -105,7 +105,9 @@ export default function Today() {
         {/* The one raised card: who comes next, and what to do before they come in (Foco, 29 Nov 2026). */}
         {upNext && (
           <section className="now-card" aria-label={L("A seguir", "Up next")}>
-            <div className="nc-top">
+            {/* One grid: the time hangs on the left, everything else lines up under the name (8 Dec 2026: the summary
+                had looked "thrown in"). */}
+            <div className="nc-grid">
               <span className="nc-time num">{hm(upNext.starts_at)}</span>
               <div className="nc-who">
                 <h2>{title(upNext)}</h2>
@@ -119,17 +121,22 @@ export default function Today() {
                     : <button className="btn pri" onClick={() => { patientNav.tab = "notes"; openPatient(upNext.patient_id!); }}><PenLine />{L("Nota de evolução", "Progress Note")}</button>)}
                 </div>
               )}
+              {((sumPid && sum.data?.text) || forNext.length > 0) && (
+                <div className="nc-body">
+                  {sumPid && sum.data?.text && (
+                    <div className="nc-sum" title={L("Escrito automaticamente a partir da ficha, depois da última nota assinada. Confirme na ficha.", "Written automatically from the file, after the last signed note. Check the file.")}>
+                      <span className="nc-cap">{L("Resumo", "Summary")}</span>
+                      <p>{sum.data.text}</p>
+                    </div>
+                  )}
+                  {forNext.length > 0 && (
+                    <ul className="nc-list" aria-label={L("Antes de começar", "Before you start")}>
+                      {forNext.map((t) => <li key={t.key}><button onClick={t.act}><span className="trow-ic" aria-hidden="true">{t.icon}</span>{t.text}{t.detail && <span className="f-detail">{t.detail}</span>}</button></li>)}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
-            {sumPid && sum.data?.text && (
-              <p className="nc-sum" title={L("Resumo automático, escrito a partir da ficha depois da última nota assinada. Confirme na ficha.", "Automatic summary, written from the file after the last signed note. Check the file.")}>
-                <span className="nc-sum-src">{L("Resumo automático", "Automatic summary")}</span>{sum.data.text}
-              </p>
-            )}
-            {forNext.length > 0 && (
-              <ul className="nc-list" aria-label={L("Antes de começar", "Before you start")}>
-                {forNext.map((t) => <li key={t.key}><button onClick={t.act}><span className="trow-ic" aria-hidden="true">{t.icon}</span>{t.text}{t.detail && <span className="f-detail">{t.detail}</span>}</button></li>)}
-              </ul>
-            )}
           </section>
         )}
 
