@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+/// Owner, 8 Dec 2026: "everything has to be concordant, all apps and the website": the Mac's Foco green accent and
+/// neutral graphite dark mode, the same as the Mac app and the website.
 /// The iPhone app's look (owner's reference screens, 8 Dec 2026): a soft, muted sage green on a warm off-white page,
 /// rounded filled fields with a leading symbol, one pill-shaped primary button per screen, the centred logo, and
 /// grouped lists with symbols, trailing values and chevrons. Every colour has a light and a dark variant, and the
@@ -10,20 +12,20 @@ enum Theme {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
     }
 
-    /// The accent (buttons, links, selected tab, symbols). Same values as AccentColor in the asset catalog.
-    static let sage = dynamic(0x55765A, 0x9CC2A0)
+    /// The accent, Foco green (buttons, links, selected tab, symbols). Same values as AccentColor in the asset catalog.
+    static let accent = dynamic(0x1E7F4E, 0x4FD18B)
     /// Text on the accent fill.
-    static let onSage = dynamic(0xFFFFFF, 0x12201A)
+    static let onAccent = dynamic(0xFFFFFF, 0x06210F)
     /// Headings on the page: a deep green-black rather than pure black.
-    static let ink = dynamic(0x26342A, 0xE6EDE6)
+    static let ink = dynamic(0x26342A, 0xECECEC)
     /// The page behind grouped lists and the sign-in screens.
-    static let page = dynamic(0xF6F5F0, 0x141916)
+    static let page = dynamic(0xF6F5F0, 0x1E1E1F)
     /// Rows of grouped lists (and cards) on the page.
-    static let card = dynamic(0xFFFFFF, 0x1F2622)
+    static let card = dynamic(0xFFFFFF, 0x2A2A2C)
     /// Filled text fields.
-    static let field = dynamic(0xE2E8DF, 0x27302A)
+    static let field = dynamic(0xE2E8DF, 0x323234)
     /// Leading symbols inside fields and list rows that aren't the accent.
-    static let muted = dynamic(0x5A6B5E, 0xA3B5A6)
+    static let muted = dynamic(0x5A6B5E, 0xB4B4B8)
 }
 
 extension UIColor {
@@ -48,12 +50,12 @@ struct PillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         ZStack {
             configuration.label.opacity(busy ? 0 : 1)
-            if busy { ProgressView().tint(Theme.onSage) }
+            if busy { ProgressView().tint(Theme.onAccent) }
         }
         .font(.headline)
-        .foregroundStyle(Theme.onSage)
+        .foregroundStyle(Theme.onAccent)
         .frame(maxWidth: .infinity, minHeight: 52)
-        .background(Capsule().fill(Theme.sage))
+        .background(Capsule().fill(Theme.accent))
         .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
         .scaleEffect(configuration.isPressed ? 0.98 : 1)
         .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -125,7 +127,7 @@ struct BrandMark: View {
             .resizable()
             .scaledToFit()
             .frame(height: height)
-            .foregroundStyle(Theme.sage)
+            .foregroundStyle(Theme.accent)
             .accessibilityLabel(Text(verbatim: "PhysioPulse"))
     }
 }
@@ -144,9 +146,9 @@ struct InitialsAvatar: View {
     var body: some View {
         Text(initials)
             .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
-            .foregroundStyle(Theme.onSage)
+            .foregroundStyle(Theme.onAccent)
             .frame(width: size, height: size)
-            .background(Circle().fill(Theme.sage))
+            .background(Circle().fill(Theme.accent))
             .accessibilityHidden(true)
     }
 }
