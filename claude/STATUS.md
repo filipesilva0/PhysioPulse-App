@@ -1,4 +1,4 @@
-## 2026-12-08 — iPhone 1.1.2: Foco green and graphite, like the Mac and the website
+## 2026-12-08 — iPhone: Foco green and graphite (in 1.2.0), like the Mac and the website
 Accent back to the Mac's Foco green (#1E7F4E / #4FD18B; `Theme.sage` renamed `Theme.accent`). Dark mode in neutral graphite (page #1E1E1F, rows #2A2A2C, fields #323234, text #ECECEC, symbols #B4B4B8), the same as the website; sage accent kept. Only `Core/Theme.swift` colours. **Proof:** `ios.yml` build and screenshots.
 
 ## 2026-12-08 — Windows app can't reach the server (app 0.24.0, server 0.27.1)
