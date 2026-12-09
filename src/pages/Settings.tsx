@@ -4,7 +4,7 @@ import {
   Bell, Building2, CalendarClock, Cpu, CreditCard, FileSignature, Globe, HardDrive, KeyRound, LogOut, MessageSquare,
   Receipt, Server, ShieldCheck, SlidersHorizontal, Clock, Plug, Mail, Copy, ImagePlus, Trash2, Monitor, RefreshCw,
   ChevronRight, Languages, Lock, SunMoon, UserRound, ScrollText, Search, Download, MonitorSmartphone, Smartphone, Check, X, Pencil,
-  CalendarPlus, House, MapPin, Euro, Link2, UserRoundCheck,
+  CalendarPlus, House, MapPin, Euro, Link2, UserRoundCheck, FolderOpen, Mic,
 } from "lucide-react";
 import { useEffect } from "react";
 import { api, downloadAccessLog, forgetRemembered, isErr, type DeviceRow, type LogRow, type Me } from "../lib/api";
@@ -20,6 +20,8 @@ import { getTheme, setTheme, type Theme } from "../lib/theme";
 import { checkForUpdate, installUpdate, onUpdateState, updateState, type UpdateState } from "../lib/updates";
 import { isRecording } from "../lib/recorder";
 import { version as APP_VERSION } from "../../package.json";
+import { chooseModelsFolder, getModel, modelName, openModelsFolder, setLocalModel, useDefaultModelsFolder, useLocalStatus, type ModelKind } from "../lib/localAi";
+import { isMac } from "../lib/platform";
 
 type Sec = "general" | "account" | "clinic" | "schedule" | "reminders" | "consents" | "website" | "security" | "devices" | "server" | "ai" | "invoicing" | "payments";
 
@@ -105,6 +107,8 @@ function General({ goTo }: { goTo: (s: Sec) => void }) {
       </div>
       <p className="list-head">{L("Aplicação", "App")}</p>
       <div className="group"><AppUpdates /></div>
+      {/* Therapists with AI on use the built-in AI too; its folder is a setting of this computer (8 Dec 2026). */}
+      {!owner && me.ai_enabled && <DeviceAi />}
       {/* The clinic and system sections are in the sidebar; they aren't listed again here (critique 11). */}
     </>
   );
@@ -1005,6 +1009,59 @@ function speechLine(c: SpeechCheck, L: (pt: string, en: string) => string) {
     : L(`Sem resposta em ${at}; as gravações esperam na fila`, `No answer at ${at}; recordings wait in line`);
 }
 
+/** Settings › Local AI › On This Mac / On This Computer: the AI built into the app (llama.cpp and whisper.cpp), and
+ *  the folder its models are read from (owner, 8 Dec 2026: "the app should have its own whisper large model and the
+ *  llama.cpp built in … let me point the app to the models folder"). A setting of this computer, not of the clinic:
+ *  kept on the computer, no server call. */
+export function DeviceAi() {
+  const { L, toast } = useApp();
+  const st = useLocalStatus();
+  const [busy, setBusy] = useState(false);
+  if (!st?.built) return null;
+  const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } catch (e) { toast(isErr(e) ? e.message : String(e)); } finally { setBusy(false); } };
+  const shown = st.custom_dir ? st.models_dir : L("Pasta da app", "The app’s folder");
+  const model = (kind: ModelKind, icon: JSX.Element, title: string) => {
+    const list = kind === "chat" ? st.chat_models : st.stt_models;
+    const cur = kind === "chat" ? st.chat_model : st.stt_model;
+    const chosen = kind === "chat" ? st.chat_chosen : st.stt_chosen;
+    const none = kind === "chat" ? L("Nenhum modelo de conversa (.gguf) nesta pasta", "No chat model (.gguf) in this folder")
+      : L("O Whisper não está nesta pasta", "Whisper isn’t in this folder");
+    // The file in use is always named in the description; the menu only says whether it's picked automatically.
+    const desc = !cur ? <Dot ok={false}>{none}</Dot> : <span title={cur}>{modelName(cur)}{list.length > 1 && !chosen ? L(" · o melhor desta pasta", " · the best in this folder") : ""}</span>;
+    return (
+      <Row icon={icon} title={title} live desc={desc}>
+        {list.length > 1 ? (
+          <select className="input sm" style={{ width: "auto", maxWidth: 260 }} aria-label={title} disabled={busy} value={chosen ? cur ?? "" : ""}
+            onChange={(e) => void run(() => setLocalModel(kind, e.target.value || null))}>
+            <option value="">{L("Automático", "Automatic")}</option>
+            {list.map((m) => <option key={m} value={m}>{modelName(m)}</option>)}
+          </select>
+        ) : cur ? null : <button className="btn sm" onClick={() => void getModel(kind)}>{kind === "chat" ? L("Obter o Gemma 4…", "Get Gemma 4…") : L("Obter o Whisper…", "Get Whisper…")}</button>}
+      </Row>
+    );
+  };
+  return (
+    <>
+      <div className="group-title">{isMac ? L("Neste Mac", "On this Mac") : L("Neste computador", "On this computer")}</div>
+      <div className="group">
+        <Row icon={<FolderOpen />} title={L("Pasta dos modelos", "Models folder")} live
+          desc={<span style={{ wordBreak: "break-all" }} title={st.models_dir}>{st.dir_ok || !st.custom_dir ? shown : <Dot ok={false}>{L(`Não encontrada: ${st.models_dir}`, `Not found: ${st.models_dir}`)}</Dot>}</span>}>
+          {st.custom_dir && <button className="btn sm" disabled={busy} onClick={() => void run(useDefaultModelsFolder)}>{L("Usar a da app", "Use Default")}</button>}
+          {st.dir_ok && <button className="btn sm" onClick={() => void run(openModelsFolder)}>{isMac ? L("Mostrar no Finder", "Show in Finder") : L("Abrir", "Open")}</button>}
+          <button className="btn sm" disabled={busy} onClick={() => void run(chooseModelsFolder)}>{L("Escolher…", "Choose…")}</button>
+        </Row>
+        {model("chat", <MessageSquare />, L("Conversa", "Chat"))}
+        {model("stt", <Mic />, L("Ditado", "Dictation"))}
+      </div>
+      <p className="small muted" style={{ margin: "-6px 6px 22px" }}>
+        {st.engine === "metal"
+          ? L("Corre neste Mac, no chip gráfico. Serve o assistente (Neste Mac), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Sugeridos: Gemma 4 E4B e Whisper large-v3.", "Runs on this Mac’s graphics chip. Used by the assistant (On This Mac), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. Suggested: Gemma 4 E4B and Whisper large-v3.")
+          : L("Corre no processador deste computador. Serve o assistente (Neste PC), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Sugeridos: Gemma 4 E4B e Whisper large-v3 (o q5_0 é mais rápido aqui).", "Runs on this computer’s processor. Used by the assistant (On This PC), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. Suggested: Gemma 4 E4B and Whisper large-v3 (q5_0 is faster here).")}
+      </p>
+    </>
+  );
+}
+
 /** Settings › Local AI: where the clinic's AI runs (5 Dec 2026: an OpenAI-compatible server such as Lotus's shared
  *  llama.cpp) and how recordings are transcribed (6 Dec 2026: by the clinic server itself, Whisper large-v3). Grouped rows like the rest of Settings; changes in sheets.
  *  Owner only (the server checks). */
@@ -1019,7 +1076,10 @@ function AI() {
   const d = conf.data;
   return (
     <>
-      <p className="sub" style={{ marginBottom: 14 }}>{L("A IA corre num computador da clínica e nada sai da clínica. Os fisioterapeutas só a usam se lhes ligar a IA em Equipa.", "The AI runs on a computer in the clinic, and nothing leaves the clinic. Therapists only use it if you turn their AI on in Team.")}</p>
+      <p className="sub" style={{ marginBottom: 14 }}>{L("Nada sai da clínica. Os fisioterapeutas só usam a IA se lha ligar em Equipa.", "Nothing leaves the clinic. Therapists only use the AI if you turn it on for them in Team.")}</p>
+      <DeviceAi />
+      <div className="group-title">{L("Na clínica", "In the clinic")}</div>
+      <p className="small muted" style={{ margin: "-2px 6px 10px" }}>{L("Para o assistente que consulta a agenda e as fichas, cartas, notas reescritas, talões e relatórios.", "For the assistant that looks up the schedule and files, letters, rewritten notes, receipts and reports.")}</p>
       {conf.error ? <p className="err" role="alert">{conf.error}</p> : !d ? <div className="skel" style={{ height: 120 }} /> : (
         <>
           <div className="group">

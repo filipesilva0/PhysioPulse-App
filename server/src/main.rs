@@ -10,6 +10,7 @@
 //! Runs on ZimaOS; reached through Nginx Proxy Manager (HTTPS) at the clinic's public address.
 
 mod ai;
+mod anamnesis;
 mod auth;
 mod db;
 mod error;
@@ -181,13 +182,14 @@ pub fn app(state: auth::AppState) -> Router {
         .route("/alerts", get(sc::alerts))
         // Phase 3: money
         .route("/products", get(m::products).post(m::create_product))
-        .route("/products/:id", patch(m::update_product))
+        .route("/products/:id", patch(m::update_product).delete(m::delete_product))
         .route("/patients/:id/money", get(m::patient_money))
         .route("/patients/:id/plans", post(m::sell_plan))
         .route("/plans/:id", patch(m::update_plan))
         .route("/plans/:id/change", post(m::change_plan))
         .route("/payments", get(m::list_payments).post(m::record_payment))
-        .route("/payments/:id", patch(m::update_payment))
+        .route("/payments/:id", patch(m::update_payment).delete(m::delete_payment))
+        .route("/payments/:id/unvoid", post(m::unvoid_payment))
         .route("/payments/:id/void", post(m::void_payment))
         .route("/finance/overview", get(m::overview))
         .route("/finance/owed", get(m::owed_all))
@@ -208,6 +210,10 @@ pub fn app(state: auth::AppState) -> Router {
         .route("/ai/read-receipt", post(ai4::read_receipt))
         .route("/ai/report", post(ai4::draft_report))
         .route("/ai/assistant", post(asst::ask))
+        .route("/ai/assistant/brief", post(asst::device_brief))
+        .route("/ai/assistant/tool", post(asst::device_tool))
+        .route("/patients/:id/summary", get(asst::summary_get).put(asst::summary_save))
+        .route("/patients/:id/summary/source", post(asst::summary_source))
         .route("/finance/reports", get(ai4::list_reports).post(ai4::save_report))
         .route("/finance/reports/figures", get(ai4::report_figures))
         .route("/finance/reports/:id", delete(ai4::delete_report))
@@ -220,6 +226,9 @@ pub fn app(state: auth::AppState) -> Router {
         .route("/closures/:id", delete(ai4::delete_closure))
         // PhysioPulse plan, phase 2: session recordings (owner, and therapists with AI on).
         .route("/patients/:id/recordings", get(rec::list).post(rec::start))
+        .route("/recordings", post(rec::start_quick))
+        .route("/recordings/unlinked", get(rec::unlinked))
+        .route("/recordings/:id/link", post(rec::link))
         .route("/recordings/:id", get(rec::get).delete(rec::delete))
         .route("/recordings/:id/finish", post(rec::finish))
         .route("/recordings/:id/retry", post(rec::retry))

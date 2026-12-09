@@ -29,9 +29,23 @@ struct PatientView: View {
     var body: some View {
         List {
             Group {
-            if let f = file {
+            if let f = file, f.isInstitution {
+                // An institution (a school or care home that brings several children): contacts and its children.
+                // Notes live on each child's own file.
+                header(f)
+                contact(f.patient, institution: true)
+                children(f.members ?? [])
+                if let n = f.patient.adminNote, !n.isEmpty { Section { labeled(L("Nota da receção", "Front-desk note"), n) } }
+            } else if let f = file {
                 header(f)
                 contact(f.patient)
+                if let i = f.institution {
+                    Section {
+                        NavigationLink(value: Route.patient(id: i.id, name: i.name)) {
+                            LabeledContent(L("Instituição", "Institution"), value: i.name)
+                        }
+                    }
+                }
                 beforeYouStart(f)
                 plan(f)
                 if !f.prescriptions.isEmpty { prescriptions(f.prescriptions) }
@@ -50,7 +64,7 @@ struct PatientView: View {
         .navigationTitle(file?.patient.name ?? name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if me?.isClinical == true && file?.isFull == true {
+            if me?.isClinical == true && file?.isFull == true && file?.isInstitution == false {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { compose = Compose() } label: { Label(L("Nota de evolução", "Progress Note"), systemImage: "square.and.pencil") }
@@ -92,7 +106,8 @@ struct PatientView: View {
         return Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text(p.name).font(.title2.bold())
-                Text(["N.º \(Fmt.number(p.number))", age.map { L("\($0) anos", "\($0) years") }, p.therapistName].compactMap { $0 }.joined(separator: " · "))
+                Text((f.isInstitution ? [L("Instituição", "Institution"), "N.º \(Fmt.number(p.number))"]
+                      : ["N.º \(Fmt.number(p.number))", age.map { L("\($0) anos", "\($0) years") }, p.therapistName].compactMap { $0 }).joined(separator: " · "))
                     .foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
@@ -100,8 +115,27 @@ struct PatientView: View {
         }
     }
 
+    /// An institution's children, each opening their own file.
+    private func children(_ list: [Member]) -> some View {
+        Section(L("Crianças", "Children")) {
+            if list.isEmpty {
+                Text(L("Ainda sem crianças. Adicione-as no computador.", "No children yet. Add them on the computer.")).foregroundStyle(.secondary)
+            }
+            ForEach(list) { m in
+                NavigationLink(value: Route.patient(id: m.id, name: m.name)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(m.name)
+                        Text([Fmt.age(m.birthDate).map { L("\($0) anos", "\($0) years") }, Dates.parse(m.nextAt).map { Fmt.when($0) }, m.billToInstitution ? nil : L("paga a família", "family pays")]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
-    private func contact(_ p: PatientRec) -> some View {
+    private func contact(_ p: PatientRec, institution: Bool = false) -> some View {
         let tel = { (s: String) in URL(string: "tel:" + s.filter { $0.isNumber || $0 == "+" }) }
         Section(L("Contacto", "Contact")) {
             if let ph = p.phone, !ph.isEmpty, let u = tel(ph) {
@@ -128,9 +162,9 @@ struct PatientView: View {
             }
             if let g = p.guardianName, !g.isEmpty {
                 if let gp = p.guardianPhone, !gp.isEmpty, let u = tel(gp) {
-                    Link(destination: u) { LabeledContent(L("Representante", "Guardian"), value: "\(g) · \(gp)") }
+                    Link(destination: u) { LabeledContent(institution ? L("Pessoa de contacto", "Contact person") : L("Representante", "Guardian"), value: "\(g) · \(gp)") }
                 } else {
-                    LabeledContent(L("Representante", "Guardian"), value: g)
+                    LabeledContent(institution ? L("Pessoa de contacto", "Contact person") : L("Representante", "Guardian"), value: g)
                 }
             }
             if (p.phone ?? "").isEmpty && (p.email ?? "").isEmpty && (p.address ?? "").isEmpty {

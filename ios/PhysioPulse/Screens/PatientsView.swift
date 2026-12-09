@@ -13,9 +13,18 @@ struct PatientsView: View {
                 Group {
                 ForEach(list ?? []) { p in
                     NavigationLink(value: Route.patient(id: p.id, name: p.name)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.name)
-                            Text(detail(p)).font(.subheadline).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            if p.isInstitution {
+                                Image(systemName: "building.2")
+                                    .font(.body)
+                                    .foregroundStyle(Theme.accent)
+                                    .frame(width: 28)
+                                    .accessibilityHidden(true)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.name)
+                                Text(detail(p)).font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -47,7 +56,12 @@ struct PatientsView: View {
     }
 
     private func detail(_ p: PatientRow) -> String {
+        if p.isInstitution {
+            let n = p.members ?? 0
+            return [L("Instituição", "Institution"), n == 1 ? L("1 criança", "1 child") : L("\(n) crianças", "\(n) children")].joined(separator: " · ")
+        }
         var parts = ["N.º \(Fmt.number(p.number))"]
+        if let i = p.institutionName { parts.append(i) }
         if let n = Dates.parse(p.nextAt) { parts.append(Fmt.when(n)) }
         if let plan = p.plan { parts.append(Prefs.shared.lang == .en ? plan.nameEn : plan.namePt) }
         return parts.joined(separator: " · ")

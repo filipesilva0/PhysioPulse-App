@@ -3,7 +3,7 @@
 #
 #   tools/local-ai/setup.sh            # sources for the build + the models (picks the sizes by RAM)
 #   MODEL=e4b tools/local-ai/setup.sh  # force Gemma 4 E4B (default on 16 GB); MODEL=e2b for the smaller one (8 GB)
-#   SKIP_MODELS=1 tools/local-ai/setup.sh   # build sources only (e.g. on a build machine)
+#   SKIP_MODELS=1 tools/local-ai/setup.sh   # build sources only (any OS: the Mac and Windows release builds)
 #
 # What it puts where:
 #   src-tauri/native/vendor/llama.cpp     llama.cpp at a pinned tag (chat; built into the app by src-tauri/build.rs)
@@ -25,10 +25,7 @@ MODELS="${MODELS_DIR:-$HOME/Library/Application Support/app.physiopulse/models}"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 need() { command -v "$1" >/dev/null || { echo "Missing: $1. $2"; exit 1; }; }
 
-[[ "$(uname -s)" == "Darwin" ]] || { echo "This script is for macOS (the on-device AI targets Apple silicon)."; exit 1; }
-[[ "$(uname -m)" == "arm64" ]] || echo "Warning: not Apple silicon; the chat model will be slow without Metal."
 need git  "Install the Xcode command line tools: xcode-select --install"
-need curl ""
 need cmake "Install it with: brew install cmake"
 
 fetch_src() {  # name tag url
@@ -48,6 +45,11 @@ fetch_src whisper.cpp "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp
 rm -rf "$NATIVE/vendor/sherpa-onnx"   # from the first version (read-aloud, removed 25 Nov 2026)
 
 if [[ "${SKIP_MODELS:-}" == "1" ]]; then say "Done (models skipped)."; exit 0; fi
+# The sources above are for any build machine (the Windows release fetches them too); the models part is for a Mac.
+# On Windows, or to use models you already have, choose their folder in the app: Settings › Local AI › Models folder.
+[[ "$(uname -s)" == "Darwin" ]] || { echo "Downloading models is for macOS. Elsewhere, choose your models folder in Settings › Local AI."; exit 1; }
+[[ "$(uname -m)" == "arm64" ]] || echo "Warning: not Apple silicon; the chat model will be slow without Metal."
+need curl ""
 mkdir -p "$MODELS"
 
 say "3/4 chat model"

@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, RotateCcw, Search, Send, Sparkles, X } from "lucide-react";
+import { AlertTriangle, RotateCcw, Search, Send, Sparkles, Square, X } from "lucide-react";
 import { useApp } from "../lib/ctx";
 import { api, isErr } from "../lib/api";
 import { aiOffText, useAiStatus } from "./Ai";
-import { DictateButton, LocalChat } from "./LocalChat";
-import { localStatus } from "../lib/localAi";
-import type { LocalStatus } from "../lib/localAi";
+import { DictateButton, MissingModel } from "./LocalChat";
+import { localChat, localChatStop, useLocalStatus } from "../lib/localAi";
+import { askOnDevice, OLD_SERVER, warmOnDevice } from "../lib/deviceAssistant";
 import { isMac } from "../lib/platform";
 
 type Row = [string, string, string];
@@ -21,6 +21,8 @@ interface Reply { reply: string; change: Change | null; rows: Row[] | null; list
 interface Msg { id: number; who: "me" | "bot"; text: string; change?: Change; rows?: Row[]; list?: Item[]; choices?: Choice[]; steps?: string[]; memo?: string; error?: boolean; retry?: string }
 
 let seq = 1;
+/** Where the person last chose to run it (kept while the app is open). */
+let lastMode: "clinic" | "device" | null = null;
 
 /** One conversation for the whole app, so it stays the same on every page. In memory only (never saved on the
  *  computer or the server): it starts empty each new day, when someone else signs in, and when the app closes. */
@@ -59,9 +61,17 @@ export function Assistant({ onClose }: { onClose: () => void }) {
   const [input, setInput] = useState("");
   const [acting, setActing] = useState<string | null>(null);
   // On-device AI (the app's own C++ module): a second mode, and dictation (speech to text on this computer) in both.
-  const [local, setLocal] = useState<LocalStatus | null>(null);
-  const [mode, setMode] = useState<"clinic" | "device">("clinic");
-  useEffect(() => { void localStatus().then(setLocal); }, [mode]);
+  // 8 Dec 2026: the built-in AI is the one that always works, and it has the same tools as the clinic's (it reads and
+  // prepares changes through the server, as this person). So it opens on this computer when there's a chat model;
+  // the person can switch to the clinic's AI computer.
+  const local = useLocalStatus();
+  const [picked, setPicked] = useState<"clinic" | "device" | null>(lastMode);
+  const setMode = (m: "clinic" | "device") => { lastMode = m; setPicked(m); };
+  const mode = picked ?? (local?.built && local.chat_model ? "device" : "clinic");
+  const device = mode === "device" && !!local?.built;
+  const [live, setLive] = useState<{ steps: string[]; text: string }>({ steps: [], text: "" });
+  const ready = device && !!local?.chat_model;
+  useEffect(() => { if (ready) void warmOnDevice(me.id, lang); }, [ready, me.id, lang]);
   const log = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { log.current?.scrollTo({ top: 1e6, behavior: "smooth" }); }, [msgs, busy]);
@@ -75,7 +85,7 @@ export function Assistant({ onClose }: { onClose: () => void }) {
       : role === "therapist" ? L("Prepara a carta de alta da Maria Silva", "Draft Maria Silva’s discharge letter")
       : L("Quem tenho de lembrar amanhã?", "Who do I need to remind tomorrow?"),
   ];
-  const off = !!ai.data && !ai.data.available;
+  const off = device ? !local?.chat_model : !!ai.data && !ai.data.available;
 
   const send = async (q: string) => {
     const text = q.trim();
@@ -86,12 +96,36 @@ export function Assistant({ onClose }: { onClose: () => void }) {
     setInput("");
     setBusy(true, key);
     try {
-      const r = await api<Reply>("POST", "/ai/assistant", { message: text, history, lang });
+      const r = device ? await deviceAnswer(text, history) : await api<Reply>("POST", "/ai/assistant", { message: text, history, lang });
       setMsgs((m) => [...m, { id: seq++, who: "bot", text: r.reply, change: r.change ?? undefined, rows: r.rows ?? undefined, list: r.list ?? undefined, choices: r.choices ?? undefined,
         steps: r.steps?.length ? r.steps : undefined, memo: r.memo || undefined }], key);
     } catch (e) {
-      setMsgs((m) => [...m, { id: seq++, who: "bot", text: isErr(e) ? e.message : String(e), error: true, retry: text }], key);
-    } finally { setBusy(false, key); field.current?.focus(); }
+      setMsgs((m) => [...m, { id: seq++, who: "bot", text: device ? deviceError(e) : isErr(e) ? e.message : String(e), error: true, retry: text }], key);
+    } finally { setBusy(false, key); setLive({ steps: [], text: "" }); field.current?.focus(); }
+  };
+
+  /** This computer's model, with the clinic's tools; on a server older than 0.28.0, a plain conversation. */
+  const deviceAnswer = async (text: string, history: { who: "me" | "bot"; text: string; memo: string }[]): Promise<Reply> => {
+    try {
+      return await askOnDevice(text, history, lang, (steps, t) => setLive({ steps, text: t }));
+    } catch (e) {
+      if (!(isErr(e) && e.code === OLD_SERVER)) throw e;
+      const sys = L("És o assistente da clínica de fisioterapia PhysioPulse. Responde em português de Portugal, de forma breve e clara. Não tens acesso aos dados da clínica nesta conversa: se precisares deles, diz que o servidor da clínica tem de ser atualizado.",
+        "You are the assistant of the PhysioPulse physiotherapy clinic. Answer in British English, briefly and clearly. You can’t see the clinic’s data in this conversation: if you need it, say the clinic server needs updating.");
+      const r = await localChat([{ role: "system", content: sys }, ...history.map((h) => ({ role: h.who === "me" ? "user" as const : "assistant" as const, content: h.text })), { role: "user", content: text }],
+        (p) => setLive((l) => ({ steps: l.steps, text: l.text + p })));
+      return { reply: r.text.trim(), change: null, rows: null, model: r.model,
+        steps: [L("Sem dados da clínica: o servidor precisa da versão 0.28.0", "No clinic data: the server needs version 0.28.0")] };
+    }
+  };
+  const deviceError = (e: unknown) => {
+    const code = isErr(e) ? e.code : undefined;
+    return code === "no_model" ? L("Não há modelo de conversa na pasta dos modelos.", "There’s no chat model in the models folder.")
+      : code === "too_long" ? L("A conversa ficou longa demais. Feche e abra o assistente para começar outra.", "The conversation got too long. Close and reopen the assistant to start a new one.")
+      : code === "load_failed" ? L("Não foi possível carregar o modelo. Feche outras apps e tente de novo.", "Couldn’t load the model. Close other apps and try again.")
+      : code === "busy" ? L("Ainda estou a responder à pergunta anterior.", "Still answering the last question.")
+      : isErr(e) && e.status ? e.message
+      : L("A IA deste computador não conseguiu responder. Tente de novo.", "The on-device AI couldn’t answer. Try again.");
   };
 
   /** Ask again: drop the failed answer and the question before it, then send the question again. */
@@ -129,16 +163,16 @@ export function Assistant({ onClose }: { onClose: () => void }) {
         <h2>{L("Assistente", "Assistant")}</h2>
         {local?.built && (
           <div className="seg" role="group" aria-label={L("Onde corre a IA", "Where the AI runs")}>
-            <button aria-pressed={mode === "clinic"} onClick={() => setMode("clinic")} title={L("Consulta e altera dados da clínica, no computador da IA", "Looks up and changes clinic data, on the AI computer")}>{L("Clínica", "Clinic")}</button>
-            <button aria-pressed={mode === "device"} onClick={() => setMode("device")} title={L("Só o que escrever, sem sair deste computador", "Only what you type, without leaving this computer")}>{isMac ? L("Neste Mac", "On This Mac") : L("Neste PC", "On This PC")}</button>
+            <button aria-pressed={device} onClick={() => setMode("device")} disabled={busy} title={L("A IA integrada na app, a correr neste computador", "The AI built into the app, running on this computer")}>{isMac ? L("Neste Mac", "On This Mac") : L("Neste PC", "On This PC")}</button>
+            <button aria-pressed={!device} onClick={() => setMode("clinic")} disabled={busy} title={L("A IA do computador da clínica (Definições › IA local)", "The clinic’s AI computer (Settings › Local AI)")}>{L("Clínica", "Clinic")}</button>
           </div>
         )}
 
         <button className="iconbtn" onClick={onClose} aria-label={L("Fechar assistente", "Close assistant")}><X /></button>
       </div>
-      {mode === "device" && local ? <LocalChat status={local} /> : <>
       <div className="chat-log" ref={log} aria-live="polite">
-        {off && <div className="msg bot err-msg" role="status"><AlertTriangle size={13} style={{ verticalAlign: -2 }} /> {aiOffText(ai.data!, L)}</div>}
+        {device && local && !local.chat_model && <MissingModel kind="chat" status={local} />}
+        {!device && off && <div className="msg bot err-msg" role="status"><AlertTriangle size={13} style={{ verticalAlign: -2 }} /> {aiOffText(ai.data!, L)}</div>}
         {msgs.map((m) => (
           <div key={m.id} className={`msg ${m.who}${m.error ? " err-msg" : ""}`}>
             {m.steps && (
@@ -188,18 +222,27 @@ export function Assistant({ onClose }: { onClose: () => void }) {
             )}
           </div>
         ))}
-        {busy && <div className="msg bot small" style={{ color: "var(--text2)" }} role="status"><span className="skel" style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, marginRight: 6, verticalAlign: -1 }} />{L("A consultar a app e a preparar a resposta… pode demorar um minuto.", "Looking things up in the app and preparing an answer… this can take a minute.")}</div>}
+        {busy && (device && (live.steps.length > 0 || live.text) ? (
+          // What this computer's model has looked up so far, and the answer as it's written.
+          <div className="msg bot" role="status">
+            {live.steps.length > 0 && <ul className="chat-steps" aria-label={L("O que o assistente consultou", "What the assistant looked up")}>{live.steps.map((x, i) => <li key={i}><Search size={11} aria-hidden />{x}</li>)}</ul>}
+            {live.text || <span className="skel" style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5 }} aria-label={L("A pensar…", "Thinking…")} />}
+          </div>
+        ) : <div className="msg bot small" style={{ color: "var(--text2)" }} role="status"><span className="skel" style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, marginRight: 6, verticalAlign: -1 }} />{L("A consultar a app e a preparar a resposta… pode demorar um minuto.", "Looking things up in the app and preparing an answer… this can take a minute.")}</div>)}
       </div>
       <div className="chat-foot">
         {msgs.length === 1 && <div className="chips">{suggestions.map((s) => <button key={s} className="chip" disabled={busy || off} onClick={() => send(s)}>{s}</button>)}</div>}
         <form onSubmit={(e) => { e.preventDefault(); void send(input); }}>
           <DictateButton status={local} disabled={busy || off} onText={(t) => { setInput((v) => (v.trim() ? `${v.trim()} ${t}` : t).slice(0, 500)); field.current?.focus(); }} />
           <input ref={field} className="input" value={input} onChange={(e) => setInput(e.target.value)} maxLength={500} placeholder={L("Peça ou pergunte o que quiser", "Ask or tell me what to do")} aria-label={L("Mensagem para o assistente", "Message to the assistant")} />
-          <button className="btn pri" type="submit" disabled={busy || off || !input.trim()} aria-label={L("Enviar", "Send")}><Send /></button>
+          {busy && device
+            ? <button className="btn" type="button" onClick={() => void localChatStop()} aria-label={L("Parar", "Stop")} title={L("Parar", "Stop")}><Square size={14} /></button>
+            : <button className="btn pri" type="submit" disabled={busy || off || !input.trim()} aria-label={L("Enviar", "Send")}><Send /></button>}
         </form>
-        <p className="small muted">{L("A IA local pode errar. Veja a alteração antes de aplicar.", "The local AI can make mistakes. Check the change before applying it.")}</p>
+        <p className="small muted">{device ? (isMac ? L("Corre neste Mac e consulta a app como você. Pode errar: veja a alteração antes de aplicar.", "Runs on this Mac and looks things up as you. It can make mistakes: check the change before applying it.")
+          : L("Corre neste computador e consulta a app como você. Pode errar: veja a alteração antes de aplicar.", "Runs on this computer and looks things up as you. It can make mistakes: check the change before applying it."))
+          : L("A IA local pode errar. Veja a alteração antes de aplicar.", "The local AI can make mistakes. Check the change before applying it.")}</p>
       </div>
-      </>}
     </div>
   );
 }

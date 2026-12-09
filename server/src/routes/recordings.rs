@@ -47,13 +47,14 @@ const MAX_TRANSCRIPT: usize = 60_000;
 fn dir(s: &AppState, id: Uuid) -> PathBuf {
     s.audio.join(id.to_string())
 }
-fn subject(pid: Uuid) -> Option<(&'static str, String)> {
-    Some(("patient", pid.to_string()))
+/// A quick recording made before choosing the patient (8 Dec 2026) has none until it is linked.
+fn subject(pid: Option<Uuid>) -> Option<(&'static str, String)> {
+    pid.map(|p| ("patient", p.to_string()))
 }
 
 /// The recording, if this person may use it (author, or owner). (patient_id, status, created_by)
-async fn mine(s: &AppState, a: &Auth, id: Uuid) -> ApiResult<(Uuid, String, i64)> {
-    let r: Option<(Uuid, String, Option<Uuid>, i64)> = sqlx::query_as("SELECT patient_id, status, created_by, bytes FROM recordings WHERE id = $1 AND deleted_at IS NULL")
+async fn mine(s: &AppState, a: &Auth, id: Uuid) -> ApiResult<(Option<Uuid>, String, i64)> {
+    let r: Option<(Option<Uuid>, String, Option<Uuid>, i64)> = sqlx::query_as("SELECT patient_id, status, created_by, bytes FROM recordings WHERE id = $1 AND deleted_at IS NULL")
         .bind(id).fetch_optional(&s.pool).await?;
     let (pid, status, by, bytes) = r.ok_or(AppError::NotFound)?;
     if a.staff.role != "owner" && by != Some(a.staff.id) {
@@ -77,12 +78,21 @@ pub struct StartReq {
 
 /// Owner, or a therapist with AI on: start a recording for this patient. Returns its id.
 pub async fn start(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>, Json(r): Json<StartReq>) -> ApiResult<Json<Value>> {
-    require_clinical(&a)?;
+    begin(&s, &a, Some(pid), r).await
+}
+
+/// Owner, or a therapist with AI on: quick record, before choosing the patient (owner, 8 Dec 2026: "a quick record
+/// button to later link to a patient"). It waits in "Por associar" until it's linked; like every recording it is
+/// deleted after 30 days.
+pub async fn start_quick(State(s): State<AppState>, a: Auth, Json(r): Json<StartReq>) -> ApiResult<Json<Value>> {
+    begin(&s, &a, None, r).await
+}
+
+async fn begin(s: &AppState, a: &Auth, pid: Option<Uuid>, r: StartReq) -> ApiResult<Json<Value>> {
+    require_clinical(a)?;
     a.require_ai()?;
-    let (ok,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM patients WHERE id = $1 AND deleted_at IS NULL AND anonymised_at IS NULL)")
-        .bind(pid).fetch_one(&s.pool).await?;
-    if !ok {
-        return Err(AppError::NotFound);
+    if let Some(pid) = pid {
+        patient_ok(s, pid).await?;
     }
     let blocks = template_blocks(&r.blocks);
     let id = Uuid::new_v4();
@@ -92,9 +102,55 @@ pub async fn start(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>, Js
     tokio::fs::write(folder.join("blocks.json"), blocks.to_string()).await.map_err(|e| AppError::Internal(format!("audio folder: {e}")))?;
     let template: String = r.template.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(40).collect();
     sqlx::query("INSERT INTO recordings (id, patient_id, appointment_id, template, lang, created_by) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(id).bind(pid).bind(r.appointment_id).bind(&template).bind(lang).bind(a.staff.id).execute(&s.pool).await?;
+        .bind(id).bind(pid).bind(if pid.is_some() { r.appointment_id } else { None }).bind(&template).bind(lang).bind(a.staff.id).execute(&s.pool).await?;
     auth::log(&s.pool, Some(a.staff.id), "recording.started", subject(pid), &a.device, &id.to_string()).await;
     Ok(Json(json!({ "id": id })))
+}
+
+async fn patient_ok(s: &AppState, pid: Uuid) -> ApiResult<()> {
+    let (ok,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM patients WHERE id = $1 AND deleted_at IS NULL AND anonymised_at IS NULL)")
+        .bind(pid).fetch_one(&s.pool).await?;
+    if ok { Ok(()) } else { Err(AppError::NotFound) }
+}
+
+/// The author (or the owner): quick recordings not yet linked to a patient. No content.
+pub async fn unlinked(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    require_clinical(&a)?;
+    a.require_ai()?;
+    let (v,): (Value,) = sqlx::query_as(
+        "SELECT COALESCE(json_agg(json_build_object(
+                'id', r.id, 'status', r.status, 'seconds', r.seconds, 'chunks', r.chunks, 'template', r.template, 'lang', r.lang,
+                'error', r.error, 'note_id', r.note_id, 'created_by', r.created_by, 'created_by_name', st.name,
+                'created_at', r.created_at, 'ready_at', r.ready_at, 'delete_after', r.delete_after) ORDER BY r.created_at DESC), '[]')
+         FROM recordings r LEFT JOIN staff st ON st.id = r.created_by
+         WHERE r.patient_id IS NULL AND r.deleted_at IS NULL AND (r.created_by = $1 OR $2)")
+        .bind(a.staff.id).bind(a.staff.role == "owner").fetch_one(&s.pool).await?;
+    Ok(Json(json!({ "recordings": v })))
+}
+
+#[derive(Deserialize)]
+pub struct LinkReq { patient_id: Uuid, appointment_id: Option<Uuid> }
+
+/// The author (or the owner): link a quick recording to its patient (and, optionally, that patient's appointment).
+pub async fn link(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Json(r): Json<LinkReq>) -> ApiResult<Json<Value>> {
+    require_clinical(&a)?;
+    a.require_ai()?;
+    let (pid, _, _) = mine(&s, &a, id).await?;
+    if pid.is_some() {
+        return Err(AppError::Conflict("This recording already belongs to a patient."));
+    }
+    patient_ok(&s, r.patient_id).await?;
+    if let Some(ap) = r.appointment_id {
+        let (ok,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM appointments WHERE id = $1 AND (patient_id = $2 OR EXISTS (SELECT 1 FROM class_attendees WHERE appointment_id = $1 AND patient_id = $2)))")
+            .bind(ap).bind(r.patient_id).fetch_one(&s.pool).await?;
+        if !ok {
+            return Err(AppError::BadRequest("That appointment isn’t this patient’s."));
+        }
+    }
+    sqlx::query("UPDATE recordings SET patient_id = $2, appointment_id = $3 WHERE id = $1 AND patient_id IS NULL").bind(id).bind(r.patient_id).bind(r.appointment_id).execute(&s.pool).await?;
+    auth::log(&s.pool, Some(a.staff.id), "recording.linked", subject(Some(r.patient_id)), &a.device, &id.to_string()).await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -136,7 +192,7 @@ pub async fn chunk(State(s): State<AppState>, a: Auth, Path((id, n)): Path<(Uuid
 /// The author: the recording is over. Joins the pieces into one WAV and queues it for the AI PC.
 pub async fn finish(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     a.require_ai()?;
-    let row: Option<(Uuid, Option<Uuid>, String, i32, i64)> = sqlx::query_as("SELECT patient_id, created_by, status, chunks, bytes FROM recordings WHERE id = $1 AND deleted_at IS NULL")
+    let row: Option<(Option<Uuid>, Option<Uuid>, String, i32, i64)> = sqlx::query_as("SELECT patient_id, created_by, status, chunks, bytes FROM recordings WHERE id = $1 AND deleted_at IS NULL")
         .bind(id).fetch_optional(&s.pool).await?;
     let (pid, by, status, chunks, bytes) = row.ok_or(AppError::NotFound)?;
     if by != Some(a.staff.id) {
@@ -253,7 +309,7 @@ pub async fn purge(s: &AppState, id: Uuid, why: &str, a: Option<&Auth>) -> ApiRe
             return Err(AppError::Internal(format!("audio delete: {e}")));
         }
     }
-    let r: Option<(Uuid,)> = sqlx::query_as(
+    let r: Option<(Option<Uuid>,)> = sqlx::query_as(
         "UPDATE recordings SET status = 'deleted', deleted_at = now(), deleted_why = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING patient_id")
         .bind(id).bind(why).fetch_optional(&s.pool).await?;
     if let Some((pid,)) = r {

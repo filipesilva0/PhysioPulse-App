@@ -347,3 +347,33 @@ Owner (sign-in screen on Windows: "Não foi possível contactar o servidor"): "i
 - The app keeps the server's other addresses (its public https address from `/status`, and addresses used before) and switches when the saved one gives no answer (Claude's call).
 - Cache: **in memory only** while signed in, never on disk (Claude's call, keeping 3 Nov "no offline mode" and the iPhone's "nothing cached on disk"); one bar says the server is out of reach. Ask the owner before ever caching patient data on disk.
 - Loading placeholders shaped like the rows they stand for; the hand in the sign-in line centred; on Windows the PT/EN switch sits before the window buttons.
+
+## 8 Dec 2026 — everything editable
+Owner: "everything should be editable. i cant remove anything from finances, even if i duplicate something by mistake", "i cant tell the app which session we are in when a package is selected", "i created an other paying option, but it doesnt appear on the selection dropdown" (chose "A price in Preços e pacotes"), "i also dont necessarily have a salary", "i should be able to record the session even after my phone locks", "id like a quick record button to later link to a patient".
+- Payments without an invoice can be corrected or deleted (with Desfazer); invoiced payments stay fiscal records (void, now undoable). *(Claude's call)* who: owner, or whoever recorded it on the same day.
+- Each visit kind can have several prices; every price is choosable in Como paga, per patient; one is the usual price.
+- A package can start at any session ("Em que sessão vai").
+- The owner has no fixed salary: Finanças shows the month's result as theirs.
+- iPhone: record any session of today or earlier; quick recordings are linked to a patient later.
+
+## 8 Dec 2026 — Anamnese redesign; Questionários later
+Owner: "ill eventually want to do a full redesign of the anamnese page, as its wildly incomplete, as well as add a Forms/Questionnaires page". Shown a proposal (ten sections, adult/child, one-section editing; a Questionários page), the owner chose **"Only the Anamnese for now"** on 8 Dec.
+- Claude's calls: the child version is suggested for patients under 16; red flags are asked with Não/Sim (positive ones stay in `red_flags`, "Não" answers in `details.flags_no`); nothing in the anamnesis is required; one section is edited at a time.
+- Open: which Portuguese paper versions of StarT Back, Roland-Morris and Tampa the owner uses (for the Questionários page).
+
+## 8 Dec 2026 — Institutions
+Owner: "not all the patients i have are actual patients, some are institutions with multiple kids coming to me". Claude chose (owner may revise): an institution is its own kind of file in Utentes (not a patient, no clinical record, never booked); each child keeps their own file and notes and links to it; by default the institution pays for the child's sessions and its packages work for all its children; per child this can be switched to "the family pays".
+
+## 8 Dec 2026 — the public website looks like the apps; dark mode is graphite
+- Owner: "redesign the clinics website so it looks more like the apps, and less ai". Claude's version (Foco column, the iPhone's sage accent, system font; DESIGN.md › The public website): owner chose **Ship it**.
+- Dark mode: "dark mode cant actually be pitch black", then "i dont like that color at all" about the green-tinted #141916. Shown graphite (Mac app), warm charcoal and slate blue: owner picked **graphite, like the Mac app** (#1E1E1F page, #2A2A2C rows, #323234 fields; sage accent kept).
+- Then: "essentially, everything has to be concordant, all apps and the website". Asked sage vs the Mac's green: owner picked **the Mac's bright green everywhere** (#1E7F4E / dark #4FD18B). Website and iPhone move to it; dark surfaces graphite everywhere. Owner also: "merge only when all current tasks are done, do one big update".
+
+## 8 Dec 2026 — AI built into the app; the assistant reads everything; a summary on Hoje
+- "the app should have its own whisper large model and the llama.cpp built in, as the lotus option isnt working at all. what you can do is let me point the app to the models folder" → the desktop app (Mac **and Windows**) runs llama.cpp and Whisper itself, from a folder the owner chooses in Settings. The Lotus/clinic AI computer stays as the other choice (Claude's call: harmless, and the server-side jobs still use it).
+- "the assistant should be able to easily fetch any and all available info in this app" → this **reverses 25 Nov** ("Neste Mac" has no tools and sees no clinic data): the assistant on the computer has the same tools as the clinic assistant, run on the server as the person (roles, access log, Apply unchanged). Data stays in the clinic: the model is on a clinic computer (rule 4).
+- "in the next up card, it should be a quick ai summary of who the person is and what she has. it doesnt have to be generated all the time, you can make the app bundle that after a sssion note is done" → written by the computer's model after a note is signed (or when missing/out of date), stored on the server, shown to clinical roles only. *(Claude's calls)* labelled "Resumo automático"; reception never sees it.
+- *(Claude's calls)* the assistant opens on this computer when it has a chat model; Windows uses the processor (no GPU build yet); the models aren't shipped in the installer (5–8 GB), "Obter…" opens the official download page.
+
+- 8 Dec 2026, later: the owner rejected the green-tinted dark ("i dont like that color at all") and picked graphite like the Mac app (website thread). the iPhone matches the website: page #1E1E1F, rows #2A2A2C, fields #323234, text #ECECEC, secondary symbols #B4B4B8, accent #9CC2A0. Released together with the "Make everything editable" batch.
+- Then (8 Dec, decision card): "everything has to be concordant, all apps and the website", and the owner picked the Mac's Foco green everywhere over sage. iPhone accent (released in 1.2.0) #1E7F4E / #4FD18B (text on it #FFFFFF / #06210F), graphite dark surfaces as above.

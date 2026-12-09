@@ -88,6 +88,29 @@ struct PatientRow: Decodable, Identifiable, Hashable {
     var therapistName: String?
     var nextAt: String?
     var plan: ListPlan?
+    /// Institutions (server 0.28): a school or care home that sends several children.
+    var kind: String?
+    var institutionName: String?
+    var members: Int?
+    var isInstitution: Bool { kind == "institution" }
+}
+
+/// A child's institution, as the file names it.
+struct InstitutionRef: Decodable, Hashable {
+    var id: String
+    var name: String
+}
+
+/// A child on an institution's file.
+struct Member: Decodable, Identifiable, Hashable {
+    var id: String
+    var number: Int
+    var name: String
+    var birthDate: String?
+    var active: Bool
+    var billToInstitution: Bool
+    var therapistName: String?
+    var nextAt: String?
 }
 
 struct PatientRec: Decodable {
@@ -102,6 +125,7 @@ struct PatientRec: Decodable {
     var guardianPhone: String?
     var therapistName: String?
     var adminNote: String?
+    var kind: String?
 }
 
 struct ConsentRow: Decodable, Identifiable {
@@ -189,7 +213,10 @@ struct PatientFile: Decodable {
     var notes: [Note]?
     var tests: [TestResult]?
     var plans: [Plan]?
+    var institution: InstitutionRef?
+    var members: [Member]?
     var isFull: Bool { view == "full" }
+    var isInstitution: Bool { patient.kind == "institution" }
 }
 
 /// A session recording of one patient (no content, only its state).

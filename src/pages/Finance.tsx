@@ -14,7 +14,7 @@ import {
 } from "../lib/money";
 import { Layout, SubItem } from "../components/Layout";
 import { Badge, Bars, Empty, Head, SortTable, DateInput } from "../components/ui";
-import { ExpenseSheet, FileViewer, InvoiceSheet, InvoiceViewer, ProductSheet, RecordPayment, SalarySheet, SsRateSheet, VoidPayment } from "../components/MoneySheets";
+import { ExpenseSheet, FileViewer, InvoiceSheet, InvoiceViewer, ProductSheet, RecordPayment, SalarySheet, SsRateSheet, canFixPayment, paymentItems } from "../components/MoneySheets";
 import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { openMenu } from "../components/menus";
 
@@ -99,7 +99,7 @@ function Overview({ ov, owed, nav, openOwed }: { ov?: OverviewT; owed?: Owed[]; 
           note={sameDayDelta === null ? L(`${ov.payments} pagamento${ov.payments === 1 ? "" : "s"}${inProgress ? " até hoje" : ""}`, `${ov.payments} payment${ov.payments === 1 ? "" : "s"}${inProgress ? " so far" : ""}`) : L(`${sameDayDelta > 0 ? "+" : ""}${String(sameDayDelta).replace(".", ",")}% vs. mês anterior`, `${sameDayDelta > 0 ? "+" : ""}${sameDayDelta}% vs previous month`)} />
         <Fact label={L("Despesas e salários", "Expenses and salaries")} value={eur(c2e(ov.expenses_cents + ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)} note={L(`salários ${eur(c2e(ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)}${ov.employer_ss_cents ? " com Seg. Social" : ""}`, `salaries ${eur(c2e(ov.salaries_cents + (ov.employer_ss_cents ?? 0)), lang)}${ov.employer_ss_cents ? " incl. Social Security" : ""}`)} />
         <Fact label={inProgress ? L("Resultado até hoje", "Profit so far") : L("Resultado", "Profit")} value={eur(c2e(ov.result_cents), lang)} tone={ov.result_cents < 0 && !inProgress ? "down" : undefined}
-          note={inProgress && ov.result_cents < 0 ? L("O mês ainda não fechou.", "The month isn’t over yet.") : ov.revenue_cents > 0 && ov.result_cents >= 0 ? L(`${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% da receita`, `${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% of revenue`) : undefined} />
+          note={inProgress && ov.result_cents < 0 ? L("O mês ainda não fechou.", "The month isn’t over yet.") : ov.revenue_cents > 0 && ov.result_cents >= 0 ? L(`${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% da receita · o que fica para si`, `${Math.round((ov.result_cents / ov.revenue_cents) * 100)}% of revenue · what you keep`) : undefined} />
         <Fact label={L("Por receber", "To collect")} value={eur(c2e(ov.owed_cents), lang)} note={L(`${ov.owed_patients} utente${ov.owed_patients === 1 ? "" : "s"}`, `${ov.owed_patients} patient${ov.owed_patients === 1 ? "" : "s"}`)} onClick={openOwed} />
       </div>
       <div className="grid2" style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr)" }}>
@@ -133,17 +133,10 @@ function Overview({ ov, owed, nav, openOwed }: { ov?: OverviewT; owed?: Owed[]; 
   );
 }
 
-/** The ⋯ menu on a payment: invoice, void. */
+/** The ⋯ menu on a payment: edit, invoice, delete (not invoiced) or void (invoiced), restore a voided one. */
 function paymentMenu(e: React.MouseEvent, p: Payment, ctx: ReturnType<typeof useApp>) {
-  const { L, openSheet } = ctx;
-  if (p.voided_at) return;
-  openMenu(ctx, e, [
-    { label: p.invoice_number ? L("Editar fatura…", "Edit Invoice…") : L("Registar fatura…", "Add Invoice…"), icon: <FileText />, fn: () => openSheet(<InvoiceSheet payment={p} />) },
-    ...(p.invoice_file_id ? [{ label: L("Ver fatura", "View Invoice"), icon: <Eye />, fn: () => openSheet(<InvoiceViewer payment={p} />) }] : []),
-    ...(p.invoice_file_id ? [{ label: L("Descarregar PDF da fatura", "Download Invoice PDF"), icon: <Download />, fn: () => { download(p.invoice_file_id!, `${p.invoice_number.replace(/\//g, "-") || "fatura"}.pdf`).then((where) => ctx.toast(L(`Guardado em ${where}`, `Saved to ${where}`))).catch((x) => ctx.toast(isErr(x) ? x.message : String(x))); } }] : []),
-    "-",
-    { label: L("Anular pagamento…", "Void Payment…"), danger: true, fn: () => openSheet(<VoidPayment payment={p} />) },
-  ]);
+  const items = paymentItems(ctx, p);
+  if (items.length) openMenu(ctx, e, items);
 }
 
 function PaymentsIn({ month, nav }: { month: string; nav: JSX.Element }) {
@@ -171,10 +164,10 @@ function PaymentsIn({ month, nav }: { month: string; nav: JSX.Element }) {
             : r.invoice_number ? <button className="linkbtn" style={{ whiteSpace: "nowrap" }} onClick={() => openSheet(<InvoiceSheet payment={r} />)}>{r.invoice_number}</button>
               : <button className="btn sm" onClick={() => openSheet(<InvoiceSheet payment={r} />)}>{L("Registar fatura…", "Add Invoice…")}</button> },
           { key: "v", label: L("Valor", "Amount"), right: true, sort: (r) => r.amount_cents, cell: (r) => <span className="amt" style={r.voided_at ? { textDecoration: "line-through", color: "var(--text3)" } : undefined}>{eur(c2e(r.amount_cents), lang)}</span> },
-          { key: "x", label: "", cell: (r) => r.voided_at ? null : <button className="btn icon sm more" aria-label={L(`Mais ações para o pagamento de ${r.patient_name ?? r.description}, ${fmtDate(r.received_on, "pt", { day: "2-digit", month: "2-digit" })}`, `More actions for the payment from ${r.patient_name ?? r.description}, ${fmtDate(r.received_on, "en", { day: "2-digit", month: "2-digit" })}`)} onClick={(e) => paymentMenu(e, r, ctx)}><MoreHorizontal /></button> },
+          { key: "x", label: "", cell: (r) => r.voided_at && !canFixPayment(ctx, r) ? null : <button className="btn icon sm more" aria-label={L(`Mais ações para o pagamento de ${r.patient_name ?? r.description}, ${fmtDate(r.received_on, "pt", { day: "2-digit", month: "2-digit" })}`, `More actions for the payment from ${r.patient_name ?? r.description}, ${fmtDate(r.received_on, "en", { day: "2-digit", month: "2-digit" })}`)} onClick={(e) => paymentMenu(e, r, ctx)}><MoreHorizontal /></button> },
         ]} />
       )}
-      <p className="small muted" style={{ marginTop: 10 }}>{L("As faturas são emitidas no programa de faturação certificado; aqui fica o número e o PDF. Os pagamentos nunca são apagados: anulam-se com um motivo.", "Invoices are issued in your certified invoicing software; the number and PDF are kept here. Payments are never deleted: they’re voided with a reason.")}</p>
+      <p className="small muted" style={{ marginTop: 10 }}>{L("As faturas são emitidas no programa de faturação certificado; aqui fica o número e o PDF. Um pagamento sem fatura pode ser editado ou apagado no menu ⋯; com fatura, anula-se.", "Invoices are issued in your certified invoicing software; the number and PDF are kept here. A payment without an invoice can be edited or deleted from its ⋯ menu; one with an invoice is voided.")}</p>
     </>
   );
 }
@@ -202,9 +195,10 @@ function ToCollect({ owed }: { owed?: Owed[] }) {
 function Packages() {
   const { L, lang, openSheet } = useApp();
   const { data } = useApi<Product[]>("/products?all=true");
-  const single = data?.find((p) => p.kind === "visit" && p.visit_kind === "session" && p.active)?.price_cents ?? 2000;
-  const classOne = data?.find((p) => p.kind === "visit" && p.visit_kind === "class" && p.active)?.price_cents ?? 1000;
-  const assess = data?.find((p) => p.kind === "visit" && p.visit_kind === "assessment" && p.active)?.price_cents ?? single;
+  const usualOf = (k: string) => data?.find((p) => p.kind === "visit" && p.visit_kind === k && p.active && p.is_default)?.price_cents;
+  const single = usualOf("session") ?? 2000;
+  const classOne = usualOf("class") ?? 1000;
+  const assess = usualOf("assessment") ?? single;
   const per = (r: Product) => (r.sessions && r.kind !== "visit" ? r.price_cents / r.sessions : null);
   /** What the same visits cost one by one: a bundle that includes the assessment counts it at the assessment's
    *  price (critique 25: "Início" is 100 € for what costs 110 € separately, a 9 % saving, not "none"). */
@@ -217,7 +211,7 @@ function Packages() {
       </Head>
       {!data ? <div className="skel" style={{ height: 120 }} /> : (
         <SortTable rows={data} cols={[
-          { key: "n", label: L("Produto", "Product"), sort: (r) => productName(r, lang), cell: (r) => <span style={r.active ? undefined : { color: "var(--text3)" }}>{productName(r, lang)}{!r.active && <> <Badge>{L("Retirado", "Retired")}</Badge></>}</span> },
+          { key: "n", label: L("Produto", "Product"), sort: (r) => productName(r, lang), cell: (r) => <span style={r.active ? undefined : { color: "var(--text3)" }}>{productName(r, lang)}{!r.active && <> <Badge>{L("Retirado", "Retired")}</Badge></>}{r.active && r.kind === "visit" && !r.is_default && <> <Badge>{L("Por utente", "Per patient")}</Badge></>}</span> },
           { key: "p", label: L("Preço", "Price"), right: true, sort: (r) => r.price_cents, cell: (r) => <span className="amt">{eur(c2e(r.price_cents), lang)}{r.kind === "monthly" ? L("/mês", "/month") : ""}</span> },
           { key: "ps", label: L("Por sessão", "Per session"), right: true, cell: (r) => per(r) !== null ? <span className="num">{eur(Math.round(per(r)!) / 100, lang)}</span> : <span className="muted">—</span> },
           { key: "s", label: L("Poupança", "Saving"), right: true, cell: (r) => {
@@ -334,6 +328,8 @@ function CashClose() {
 function Salaries({ month, nav }: { month: string; nav: JSX.Element }) {
   const { L, lang, openSheet, confirm, toast } = useApp();
   const { data } = useApi<SalariesT>(`/finance/salaries?month=${month}`);
+  // The owner usually has no salary: they keep what the month leaves (owner, 8 Dec 2026).
+  const { data: ov } = useApi<OverviewT>(`/finance/overview?month=${month}`);
   const roleName = (r: string) => r === "owner" ? L("Proprietário", "Owner") : r === "therapist" ? L("Fisioterapeuta", "Therapist") : L("Receção", "Reception");
   return (
     <>
@@ -344,7 +340,9 @@ function Salaries({ month, nav }: { month: string; nav: JSX.Element }) {
             const paid = s.paid.reduce((t, p) => t + p.gross_cents, 0);
             return (
               <div key={s.staff_id} className="row" style={{ flexWrap: "wrap" }}>
-                <span className="grow"><span className="t" style={{ display: "block" }}>{s.name}</span><span className="s">{roleName(s.role)} · {s.fixed_cents ? L(`fixo ${eur(c2e(s.fixed_cents), lang)}/mês`, `fixed ${eur(c2e(s.fixed_cents), lang)}/month`) : L("sem remuneração definida", "no pay set")}
+                <span className="grow"><span className="t" style={{ display: "block" }}>{s.name}</span><span className="s">{roleName(s.role)} · {s.fixed_cents ? L(`fixo ${eur(c2e(s.fixed_cents), lang)}/mês`, `fixed ${eur(c2e(s.fixed_cents), lang)}/month`)
+                  : s.role === "owner" ? (ov ? L(`sem salário fixo: fica com o resultado do mês, ${eur(c2e(ov.result_cents), lang)}${month === ymd(new Date()).slice(0, 7) ? " até agora" : ""}`, `no fixed salary: keeps the month’s result, ${eur(c2e(ov.result_cents), lang)}${month === ymd(new Date()).slice(0, 7) ? " so far" : ""}`) : L("sem salário fixo", "no fixed salary"))
+                  : L("sem remuneração definida", "no pay set")}
                   {s.employer_ss_bp !== null && ` · ${L("Seg. Social", "Social Security")} ${pctBp(s.employer_ss_bp, lang)}`}</span></span>
                 {s.paid.map((p) => (
                   <Badge key={p.id} tone="ok">{L("Pago", "Paid")} {eur(c2e(p.gross_cents), lang)}{p.employer_ss_cents > 0 && ` + ${L("SS", "SS")} ${eur(c2e(p.employer_ss_cents), lang)}`} · {fmtDate(p.paid_on, lang, { day: "numeric", month: "short" })}

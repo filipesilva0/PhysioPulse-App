@@ -508,20 +508,8 @@ async fn file_text(x: &Ctx<'_>, p: &agenda::Patient, v: &Value, notes: usize) ->
     }
     if let Some(an) = v.get("anamnesis").filter(|a| a.is_object()) {
         out.push_str(&format!("\nAnamnesis (updated {} by {}):", st(an, "updated_at").get(..10).unwrap_or(""), or_dash(&st(an, "updated_by_name"))));
-        for (k, l) in [("main_complaint", "main complaint"), ("history", "history"), ("medication", "medication"), ("medical_history", "medical history"), ("goals", "goals")] {
-            let val = st(an, k);
-            if !val.is_empty() {
-                out.push_str(&format!("\n- {l}: {}", cut(&val, 800)));
-            }
-        }
-        for r in an["regions"].as_array().cloned().unwrap_or_default() {
-            let sym: Vec<String> = r["symptoms"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
-            out.push_str(&format!("\n- region {}{}: {}{}", st(&r, "region"), if st(&r, "side").is_empty() { String::new() } else { format!(" ({})", st(&r, "side")) },
-                sym.join(", "), if st(&r, "notes").is_empty() { String::new() } else { format!(" — {}", cut(&st(&r, "notes"), 300)) }));
-        }
-        let flags: Vec<String> = an["red_flags"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
-        if !flags.is_empty() {
-            out.push_str(&format!("\n- red flags: {}", flags.join(", ")));
+        for (label, val) in crate::anamnesis::lines(an, true) {
+            out.push_str(&format!("\n- {label}: {}", cut(&val, 800)));
         }
     } else if v.get("notes").is_some() {
         out.push_str("\nAnamnesis: not filled in yet.");
@@ -984,6 +972,138 @@ pub async fn ask(s: &AppState, a: &Auth, headers: &HeaderMap, r: AskReq) -> ApiR
     auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, &format!("too long · {}", used.join(", "))).await;
     let text = if last_problem.is_empty() { say(en, "Não consegui terminar. Pode dizer de outra forma ou por partes?", "I couldn’t finish that. Could you say it another way, or in parts?") } else { last_problem };
     Ok(done(text, None, list, None, &steps, &memo))
+}
+
+// ───────── the same assistant, with the app's own model (8 Dec 2026) ─────────
+//
+// Owner, 8 Dec 2026: the app has llama.cpp built in, and "the assistant should be able to easily fetch any and all
+// available info in this app". The model then runs on the person's computer, so the loop of `ask` runs there too
+// (src/lib/deviceAssistant.ts): the app asks for the brief and the tools once, its model chooses tools, and each
+// tool runs here, through `run`, exactly as above — the same role checks, the same access log (every look-up goes
+// through the app's endpoints as this person), changes kept for Apply. The server never sees the model's text
+// except the tool calls it is asked to run.
+
+#[derive(serde::Deserialize)]
+pub struct BriefReq { lang: Option<String>, #[serde(default)] warm: bool }
+
+impl BriefReq {
+    pub fn lang(self) -> Option<String> { self.lang }
+}
+
+/// The brief and the tools for this person, for the model on their computer.
+pub async fn device_brief(s: &AppState, a: &Auth, headers: &HeaderMap, r: BriefReq) -> ApiResult<Json<Value>> {
+    let en = r.lang.as_deref() == Some("en");
+    let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
+    let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
+    // A warm-up (the app reading the brief ahead, when the assistant opens) isn't a question.
+    if !r.warm {
+        auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, "on this computer").await;
+    }
+    Ok(Json(json!({ "system": brief(&x).await?, "tools": tools(a), "max_rounds": MAX_ROUNDS })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct ToolReq { name: String, #[serde(default)] arguments: Value, lang: Option<String> }
+
+/// Runs one tool the model on the person's computer chose. Answers what to tell the model and what to show:
+/// `read` (text for the model, a step and maybe a list to show), `retry` (why it couldn't), `ask` (a question back
+/// with things to tap), `change` (a change waiting for Apply) or `done` (a finished answer, the month summary).
+pub async fn device_tool(s: &AppState, a: &Auth, headers: &HeaderMap, r: ToolReq) -> ApiResult<Json<Value>> {
+    let en = r.lang.as_deref() == Some("en");
+    let name = cut(&r.name, 60);
+    // Arguments come as an object, or as the JSON text of one (OpenAI's format).
+    let args = match &r.arguments {
+        Value::String(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
+        v => v.clone(),
+    };
+    let args = if args.is_object() { args } else { json!({}) };
+    let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
+    let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
+    Ok(Json(match run(&x, &name, &args).await? {
+        Out::Read { text, step, list } => json!({ "kind": "read", "text": cut(&text, 7000), "step": step, "list": list, "memo": memo_of(&text) }),
+        Out::Retry(why) => json!({ "kind": "retry", "text": if why.is_empty() { "something needed is missing".to_string() } else { why } }),
+        Out::Ask(q) => json!({ "kind": "ask", "text": q.text, "list": q.list, "choices": q.choices }),
+        Out::Change(p) => {
+            let change = assistant::store(s, a, &p).await?;
+            auth::log(&s.pool, Some(a.staff.id), "assistant.asked", None, &a.device, &format!("{} · on this computer", p.skill)).await;
+            let memo = format!("Prepared (waiting for Apply): {}", p.rows.iter().map(|r| format!("{}: {} → {}", r[0], r[1], r[2])).collect::<Vec<_>>().join("; "));
+            json!({ "kind": "change", "change": change, "memo": memo })
+        }
+        Out::Done(Json(v)) => json!({ "kind": "done", "reply": v }),
+    }))
+}
+
+// ───────── the "up next" summary (8 Dec 2026) ─────────
+//
+// Owner: the up-next card on Hoje should show "a quick ai summary of who the person is and what she has … it doesnt
+// have to be generated all the time". The app's model writes it after a note is signed (or when the card has none
+// yet) from the file text below, and saves it; Hoje then only reads the saved text. Clinical roles only.
+
+/// The file as the model reads it (the same text as the assistant's open_patient), to write the summary from.
+/// Opening it is a read of the file: `patient.viewed` in the access log.
+pub async fn summary_source(s: &AppState, a: &Auth, headers: &HeaderMap, pid: Uuid, lang: Option<String>) -> ApiResult<Json<Value>> {
+    clinical(a).then_some(()).ok_or(AppError::Forbidden)?;
+    a.require_ai()?;
+    let p: Option<(Uuid, String, i32, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, name, number, phone, therapist_id FROM patients WHERE id = $1 AND deleted_at IS NULL AND anonymised_at IS NULL")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let Some((id, name, number, phone, therapist_id)) = p else { return Err(AppError::NotFound) };
+    let p = agenda::Patient { id, name, number, phone: phone.unwrap_or_default(), therapist_id };
+    let en = lang.as_deref() == Some("en");
+    let today = parse_iso(&super::money::today(s).await?).ok_or(AppError::Internal("today".into()))?;
+    let x = Ctx { s, a, c: Caller::from(headers), en, today, seen: agenda::seen_wide(s).await?, ths: agenda::therapists(s).await? };
+    let (status, v) = call(s, &x.c, "GET", &format!("/patients/{pid}"), None).await;
+    if !ok(status) {
+        return Ok(Json(json!({ "error": st(&v, "message") })));
+    }
+    let note: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM notes WHERE patient_id = $1 AND signed_at IS NOT NULL ORDER BY signed_at DESC LIMIT 1")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    Ok(Json(json!({ "text": file_text(&x, &p, &v, 5).await?, "note_id": note.map(|n| n.0), "today": iso(today) })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SummaryReq { text: String, note_id: Option<Uuid> }
+
+/// Saves the summary the app's model wrote.
+pub async fn summary_save(s: &AppState, a: &Auth, pid: Uuid, r: SummaryReq) -> ApiResult<Json<Value>> {
+    clinical(a).then_some(()).ok_or(AppError::Forbidden)?;
+    a.require_ai()?;
+    let text = cut(&crate::style::tidy(&r.text).replace('\n', " "), 600);
+    if text.is_empty() {
+        return Err(AppError::BadRequest("Write the summary first."));
+    }
+    let live: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM patients WHERE id = $1 AND deleted_at IS NULL AND anonymised_at IS NULL").bind(pid).fetch_optional(&s.pool).await?;
+    if live.is_none() {
+        return Err(AppError::NotFound);
+    }
+    sqlx::query("INSERT INTO patient_summaries (patient_id, text, note_id, updated_by) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (patient_id) DO UPDATE SET text = $2, note_id = $3, updated_by = $4, updated_at = now()")
+        .bind(pid).bind(&text).bind(r.note_id).bind(a.staff.id).execute(&s.pool).await?;
+    auth::log(&s.pool, Some(a.staff.id), "patient.summary_saved", Some(("patient", pid.to_string())), &a.device, "").await;
+    Ok(Json(json!({ "text": text })))
+}
+
+/// The saved summary, for the up-next card. `stale`: a note was signed after it (the app writes a new one).
+/// Clinical roles only; a read of clinical information, so it's logged (once an hour per person and patient: Hoje
+/// reloads often).
+pub async fn summary_get(s: &AppState, a: &Auth, pid: Uuid) -> ApiResult<Json<Value>> {
+    clinical(a).then_some(()).ok_or(AppError::Forbidden)?;
+    let row: Option<(String, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT ps.text, ps.note_id, to_char(ps.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM patient_summaries ps
+           JOIN patients p ON p.id = ps.patient_id AND p.deleted_at IS NULL AND p.anonymised_at IS NULL WHERE ps.patient_id = $1")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let newest: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM notes WHERE patient_id = $1 AND signed_at IS NOT NULL ORDER BY signed_at DESC LIMIT 1")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let Some((text, note_id, at)) = row else {
+        return Ok(Json(json!({ "text": null, "stale": true })));
+    };
+    let recent: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM access_log WHERE staff_id = $1 AND action = 'patient.viewed' AND subject_id = $2 AND detail = 'summary' AND at > now() - interval '1 hour' LIMIT 1")
+        .bind(a.staff.id).bind(pid.to_string()).fetch_optional(&s.pool).await.unwrap_or(None);
+    if recent.is_none() {
+        auth::log(&s.pool, Some(a.staff.id), "patient.viewed", Some(("patient", pid.to_string())), &a.device, "summary").await;
+    }
+    Ok(Json(json!({ "text": text, "updated_at": at, "stale": newest.map(|n| n.0) != note_id })))
 }
 
 #[cfg(test)]

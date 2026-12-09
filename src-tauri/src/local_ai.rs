@@ -3,8 +3,11 @@
 //!
 //! - Nothing leaves the computer and nothing is written to disk: no prompt, answer, audio or transcript is logged
 //!   or saved.
-//! - The models live in the app's data folder (`…/app.physiopulse/models`), put there by `tools/local-ai/setup.sh`:
-//!   a `*.gguf` for chat (Gemma 4 E4B by default), a `ggml-*.bin` for speech (Whisper large-v3).
+//! - The models are files in a folder: by default the app's data folder (`…/app.physiopulse/models`, filled by
+//!   `tools/local-ai/setup.sh`), or any folder the person picks in Settings › Local AI (8 Dec 2026: "let me point
+//!   the app to the models folder"). A `*.gguf` for chat (Gemma 4 E4B preferred), a `ggml-*.bin` for speech
+//!   (Whisper large-v3 preferred); subfolders are looked in too, and the person can pick which file to use.
+//!   The choice is kept in `local-ai.json` in the app's config folder (paths only, never any text).
 //! - A model is loaded on first use and let go after 10 idle minutes, so the RAM is free again for the rest of the
 //!   Mac (an 8–16 GB MacBook Air).
 //! - Builds without the module (Windows by default, iOS, or a Mac where setup wasn't run) still have these commands:
@@ -27,8 +30,10 @@ const MAX_SAMPLES: usize = 16_000 * 600;
 /// Words that set the spelling (pt-PT, not pt-BR) and the clinic's vocabulary for the speech model.
 const PROMPT_PT: &str = "Consulta de fisioterapia, em português de Portugal. Utente, fisioterapeuta, sessão, joelho, ombro, coluna lombar, cervical, tornozelo, entorse, tendinite, ligamento, alongamentos, exercícios, dor.";
 const PROMPT_EN: &str = "Physiotherapy appointment. Patient, physiotherapist, session, knee, shoulder, lower back, neck, ankle sprain, tendinitis, ligament, stretches, exercises, pain.";
-/// Context size: a long conversation, a pasted letter. More costs RAM (the KV cache) for little gain here.
-const N_CTX: i32 = 8192;
+/// Context size: the assistant's brief and tools (about 10 K tokens) plus what it looks up and the answer (8 Dec 2026:
+/// the assistant on this computer reads the clinic's data). Gemma 4 keeps most layers on a sliding window, so this
+/// costs a few hundred MB, not gigabytes.
+const N_CTX: i32 = 24576;
 /// Let a model go after this long unused.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 
@@ -64,11 +69,36 @@ pub struct Status {
     /// The C++ module is in this build.
     built: bool,
     models_dir: String,
-    /// The chat model file that would be used, if any.
+    /// The person picked this folder (false: the app's own default folder).
+    custom_dir: bool,
+    /// The folder is there and can be read.
+    dir_ok: bool,
+    /// The chat model file that would be used, if any (its path inside the folder).
     chat_model: Option<String>,
     chat_loaded: bool,
-    /// The speech-to-text model file that would be used, if any.
+    /// The speech-to-text model file that would be used, if any (its path inside the folder).
     stt_model: Option<String>,
+    /// Every chat model / speech model found in the folder, to choose from.
+    chat_models: Vec<String>,
+    stt_models: Vec<String>,
+    /// The file was chosen by the person (false: picked automatically, best first).
+    chat_chosen: bool,
+    stt_chosen: bool,
+    /// Where the work runs: "metal" (the Mac's GPU) or "cpu".
+    engine: &'static str,
+}
+
+/// What the person chose in Settings › Local AI, kept in `local-ai.json` (config folder). Paths only.
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct Conf {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+    /// The chat model's path inside the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<String>,
+    /// The speech model's path inside the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stt: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -80,38 +110,101 @@ pub struct Reply {
     stopped: bool,
 }
 
-fn models_dir(app: &AppHandle) -> Option<PathBuf> {
+fn conf_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("local-ai.json"))
+}
+
+fn load_conf(app: &AppHandle) -> Conf {
+    conf_path(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_conf(app: &AppHandle, c: &Conf) -> Result<(), ApiError> {
+    let p = conf_path(app).ok_or_else(|| ApiError::local("failed", "Couldn't save the setting."))?;
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    std::fs::write(&p, serde_json::to_vec_pretty(c).unwrap_or_default()).map_err(|_| ApiError::local("failed", "Couldn't save the setting."))
+}
+
+fn default_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("models"))
 }
 
-/// The chat model: the first of PREFERRED that is there, else the first *.gguf by name.
-fn find_chat_model(dir: &Path) -> Option<PathBuf> {
-    for name in PREFERRED {
-        let p = dir.join(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "gguf") && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("mmproj")))
-        .collect();
-    all.sort();
-    all.into_iter().next()
+/// The folder in use: the one the person picked, else the app's own.
+fn models_dir(app: &AppHandle) -> Option<PathBuf> {
+    load_conf(app).folder.map(PathBuf::from).or_else(|| default_dir(app))
 }
 
-/// The speech model: the first of PREFERRED_STT that is there, else any `ggml-*.bin`.
-fn find_stt_model(dir: &Path) -> Option<PathBuf> {
-    for name in PREFERRED_STT {
-        let p = dir.join(name);
-        if p.is_file() {
-            return Some(p);
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Chat,
+    Stt,
+}
+
+/// Whether a file name is a model of this kind. Chat: any GGUF but the extras that come beside a model (vision
+/// projectors, tokenizer-only vocab files, Whisper's own GGUFs). Speech: whisper.cpp's `ggml-*.bin` / `*whisper*.bin`,
+/// without its voice-activity and Core ML extras.
+fn is_model(name: &str, kind: Kind) -> bool {
+    let n = name.to_ascii_lowercase();
+    match kind {
+        Kind::Chat => n.ends_with(".gguf") && !n.contains("mmproj") && !n.starts_with("ggml-vocab") && !n.contains("whisper"),
+        Kind::Stt => n.ends_with(".bin") && (n.starts_with("ggml-") || n.contains("whisper")) && !n.contains("silero") && !n.contains("vad") && !n.contains("encoder"),
+    }
+}
+
+/// Every model of this kind in the folder and its subfolders (three levels, as Lotus and LM Studio keep
+/// `publisher/model/file.gguf`), as paths inside the folder with `/`, sorted. Split GGUFs (`-00002-of-00003`) only
+/// count by their first part.
+fn list_models(dir: &Path, kind: Kind) -> Vec<String> {
+    fn walk(base: &Path, d: &Path, depth: u8, kind: Kind, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            if p.is_dir() {
+                if depth < 3 && out.len() < 500 {
+                    walk(base, &p, depth + 1, kind, out);
+                }
+            } else if is_model(&name, kind) && !(name.contains("-of-0") && !name.contains("-00001-of-")) {
+                if let Ok(rel) = p.strip_prefix(base) {
+                    out.push(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"));
+                }
+            }
         }
     }
-    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file() && p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("ggml-") && n.ends_with(".bin") }))
-        .collect();
-    all.sort();
-    all.into_iter().next()
+    let mut out = Vec::new();
+    walk(dir, dir, 0, kind, &mut out);
+    out.sort_by_key(|a| a.to_lowercase());
+    out
+}
+
+/// The model to use: the one the person chose (if still there), else the best of `preferred` that is there
+/// (anywhere in the folder), else the first by name.
+fn find_model(dir: &Path, kind: Kind, chosen: Option<&str>) -> Option<(String, bool)> {
+    let all = list_models(dir, kind);
+    if let Some(c) = chosen {
+        if all.iter().any(|x| x == c) {
+            return Some((c.to_string(), true));
+        }
+    }
+    let preferred = if kind == Kind::Chat { PREFERRED } else { PREFERRED_STT };
+    for name in preferred {
+        if let Some(x) = all.iter().find(|x| x.rsplit('/').next() == Some(name)) {
+            return Some((x.clone(), false));
+        }
+    }
+    all.into_iter().next().map(|x| (x, false))
+}
+
+fn find_chat_model(dir: &Path, conf: &Conf) -> Option<PathBuf> {
+    find_model(dir, Kind::Chat, conf.chat.as_deref()).map(|(r, _)| dir.join(r))
+}
+
+fn find_stt_model(dir: &Path, conf: &Conf) -> Option<PathBuf> {
+    find_model(dir, Kind::Stt, conf.stt.as_deref()).map(|(r, _)| dir.join(r))
 }
 
 fn unavailable() -> ApiError {
@@ -136,13 +229,89 @@ pub fn start(app: &AppHandle) {
     });
 }
 
+fn status(app: &AppHandle, local: &Local) -> Status {
+    let conf = load_conf(app);
+    let dir = models_dir(app).unwrap_or_default();
+    let chat = find_model(&dir, Kind::Chat, conf.chat.as_deref());
+    let stt = find_model(&dir, Kind::Stt, conf.stt.as_deref());
+    let chat_loaded = local.inner.chat.lock().map(|c| c.is_some()).unwrap_or(false);
+    Status {
+        built: ffi::BUILT,
+        models_dir: dir.to_string_lossy().into_owned(),
+        custom_dir: conf.folder.is_some(),
+        dir_ok: std::fs::read_dir(&dir).is_ok(),
+        chat_chosen: chat.as_ref().is_some_and(|c| c.1),
+        stt_chosen: stt.as_ref().is_some_and(|c| c.1),
+        chat_model: chat.map(|c| c.0),
+        chat_loaded,
+        stt_model: stt.map(|c| c.0),
+        chat_models: list_models(&dir, Kind::Chat),
+        stt_models: list_models(&dir, Kind::Stt),
+        engine: if cfg!(target_os = "macos") { "metal" } else { "cpu" },
+    }
+}
+
 #[tauri::command]
 pub fn local_ai_status(app: AppHandle, local: State<'_, Local>) -> Status {
-    let dir = models_dir(&app).unwrap_or_default();
-    let chat_model = find_chat_model(&dir).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-    let chat_loaded = local.inner.chat.lock().map(|c| c.is_some()).unwrap_or(false);
-    let stt_model = find_stt_model(&dir).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-    Status { built: ffi::BUILT, models_dir: dir.to_string_lossy().into_owned(), chat_model, chat_loaded, stt_model }
+    status(&app, &local)
+}
+
+/// Lets go of loaded models (the files or folder changed).
+fn unload(local: &Local) {
+    if let Ok(mut c) = local.inner.chat.lock() { *c = None; }
+    if let Ok(mut s) = local.inner.stt.lock() { *s = None; }
+}
+
+/// Settings › Local AI › Models folder › Choose…: the system's folder picker. `None` when the person cancels.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn local_ai_choose_folder(app: AppHandle, local: State<'_, Local>) -> Result<Option<Status>, ApiError> {
+    use tauri_plugin_dialog::DialogExt;
+    let start = models_dir(&app).filter(|d| d.is_dir());
+    let a = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut d = a.dialog().file().set_title("Models");
+        if let Some(s) = start {
+            d = d.set_directory(s);
+        }
+        d.blocking_pick_folder()
+    })
+    .await
+    .map_err(|_| ApiError::local("failed", "Couldn't open the folder picker."))?;
+    let Some(folder) = picked.and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    let mut conf = load_conf(&app);
+    let same_as_default = default_dir(&app).is_some_and(|d| d == folder);
+    conf.folder = if same_as_default { None } else { Some(folder.to_string_lossy().into_owned()) };
+    conf.chat = None;
+    conf.stt = None;
+    save_conf(&app, &conf)?;
+    unload(&local);
+    Ok(Some(status(&app, &local)))
+}
+
+/// Settings › Local AI › Models folder › Use the app's folder: back to the default folder.
+#[tauri::command]
+pub fn local_ai_default_folder(app: AppHandle, local: State<'_, Local>) -> Result<Status, ApiError> {
+    save_conf(&app, &Conf::default())?;
+    unload(&local);
+    Ok(status(&app, &local))
+}
+
+/// Settings › Local AI: which chat (`kind` "chat") or speech (`kind` "stt") model to use. `file` is a path inside
+/// the folder from the status lists; `None` goes back to choosing automatically (best first).
+#[tauri::command]
+pub fn local_ai_set_model(app: AppHandle, local: State<'_, Local>, kind: String, file: Option<String>) -> Result<Status, ApiError> {
+    let k = match kind.as_str() { "chat" => Kind::Chat, "stt" => Kind::Stt, _ => return Err(ApiError::local("invalid", "Invalid request.")) };
+    let dir = models_dir(&app).ok_or_else(unavailable)?;
+    if let Some(f) = &file {
+        if !list_models(&dir, k).iter().any(|x| x == f) {
+            return Err(ApiError::local("not_found", "That file isn't in the models folder any more."));
+        }
+    }
+    let mut conf = load_conf(&app);
+    if k == Kind::Chat { conf.chat = file } else { conf.stt = file }
+    save_conf(&app, &conf)?;
+    Ok(status(&app, &local))
 }
 
 /// Opens the models folder in Finder / Explorer (made if missing), so the owner can see or swap the files.
@@ -154,11 +323,23 @@ pub fn local_ai_open_folder(app: AppHandle) -> Result<(), ApiError> {
     open::that_detached(&dir).map_err(|_| ApiError::local("failed", "Couldn't open the folder."))
 }
 
+/// Where to get a model, opened in the browser: the official download pages (Whisper large-v3 from whisper.cpp's
+/// own repository, Gemma 4 from ggml-org). Only these two fixed addresses.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn local_ai_get_model(kind: String) -> Result<(), ApiError> {
+    let url = match kind.as_str() {
+        "stt" => "https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3.bin",
+        "chat" => "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF",
+        _ => return Err(ApiError::local("invalid", "Invalid request.")),
+    };
+    open::that_detached(url).map_err(|_| ApiError::local("failed", "Couldn't open the browser."))
+}
+
 /// Frees the RAM the model uses now (it loads again on next use).
 #[tauri::command]
 pub fn local_ai_unload(local: State<'_, Local>) {
-    if let Ok(mut c) = local.inner.chat.lock() { *c = None; }
-    if let Ok(mut s) = local.inner.stt.lock() { *s = None; }
+    unload(&local);
 }
 
 /// Stops the answer being written.
@@ -178,7 +359,7 @@ pub async fn local_chat(app: AppHandle, local: State<'_, Local>, messages: Vec<M
         return Err(ApiError::local("invalid", "Invalid request."));
     }
     let dir = models_dir(&app).ok_or_else(unavailable)?;
-    let path = find_chat_model(&dir).ok_or_else(|| ApiError::local("no_model", "No chat model on this computer yet."))?;
+    let path = find_chat_model(&dir, &load_conf(&app)).ok_or_else(|| ApiError::local("no_model", "No chat model on this computer yet."))?;
     let inner = local.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = inner.chat.try_lock().map_err(|_| ApiError::local("busy", "Still answering the last question."))?;
@@ -212,6 +393,74 @@ pub async fn local_chat(app: AppHandle, local: State<'_, Local>, messages: Vec<M
     .map_err(|_| ApiError::local("failed", "The on-device AI couldn't answer. Try again."))?
 }
 
+#[derive(Serialize)]
+pub struct ToolReply {
+    content: String,
+    /// `[{"name", "arguments"}]`, arguments as JSON text.
+    tool_calls: serde_json::Value,
+    tokens: i64,
+    model: String,
+    seconds: f32,
+    stopped: bool,
+}
+
+/// One turn of the assistant on this computer, with tools (src/lib/deviceAssistant.ts runs the loop; each tool runs on
+/// the clinic server as this person). `messages` and `tools` are in OpenAI's format. The text part streams to
+/// `on_piece`; the tool calls come back at the end.
+#[tauri::command]
+pub async fn local_chat_tools(app: AppHandle, local: State<'_, Local>, messages: serde_json::Value, tools: serde_json::Value, max_tokens: Option<i32>, on_piece: Channel<String>) -> Result<ToolReply, ApiError> {
+    if !ffi::BUILT {
+        return Err(unavailable());
+    }
+    let n = messages.as_array().map(|a| a.len()).unwrap_or(0);
+    if n == 0 || n > 120 || messages.to_string().len() > 400_000 || !(tools.is_array() || tools.is_null()) {
+        return Err(ApiError::local("invalid", "Invalid request."));
+    }
+    let dir = models_dir(&app).ok_or_else(unavailable)?;
+    let path = find_chat_model(&dir, &load_conf(&app)).ok_or_else(|| ApiError::local("no_model", "No chat model on this computer yet."))?;
+    let inner = local.inner.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Waits for a warm-up still reading the brief (the question then starts where it left off).
+        let mut slot = inner.chat.lock().map_err(|_| ApiError::local("failed", "The on-device AI couldn't answer. Try again."))?;
+        if slot.as_ref().is_some_and(|l| l.key != path) {
+            *slot = None;
+        }
+        if slot.is_none() {
+            let handle = ffi::Chat::open(&path, N_CTX).map_err(|_| ApiError::local("load_failed", "The chat model couldn't be loaded (not enough free memory?)."))?;
+            *slot = Some(Loaded { key: path.clone(), handle, used: Instant::now() });
+        }
+        let loaded = slot.as_mut().unwrap();
+        loaded.used = Instant::now();
+        inner.stop.store(false, Ordering::SeqCst);
+        let started = Instant::now();
+        let max_tokens = max_tokens.unwrap_or(1500).clamp(1, 1500);
+        let tools_text = if tools.is_null() { String::new() } else { tools.to_string() };
+        let result = loaded.handle.reply_json(&messages.to_string(), &tools_text, max_tokens, 0.2, |piece| {
+            let _ = on_piece.send(piece.to_string());
+            !inner.stop.load(Ordering::SeqCst)
+        });
+        loaded.used = Instant::now();
+        let model = loaded.handle.name();
+        match result {
+            Ok(json) => {
+                let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                Ok(ToolReply {
+                    content: v["content"].as_str().unwrap_or_default().to_string(),
+                    tool_calls: if v["tool_calls"].is_array() { v["tool_calls"].clone() } else { serde_json::json!([]) },
+                    tokens: v["tokens"].as_i64().unwrap_or(0),
+                    model,
+                    seconds: started.elapsed().as_secs_f32(),
+                    stopped: inner.stop.load(Ordering::SeqCst),
+                })
+            }
+            Err(-2) => Err(ApiError::local("too_long", "The conversation is too long. Start a new one.")),
+            Err(_) => Err(ApiError::local("failed", "The on-device AI couldn't answer. Try again.")),
+        }
+    })
+    .await
+    .map_err(|_| ApiError::local("failed", "The on-device AI couldn't answer. Try again."))?
+}
+
 /// Stops the transcription running now.
 #[tauri::command]
 pub fn local_transcribe_stop(local: State<'_, Local>) {
@@ -235,7 +484,7 @@ pub async fn local_transcribe(app: AppHandle, local: State<'_, Local>, request: 
     let pcm: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).map(|x| if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 }).collect();
     let en = request.headers().get("x-lang").is_some_and(|v| v.as_bytes() == b"en");
     let dir = models_dir(&app).ok_or_else(unavailable)?;
-    let path = find_stt_model(&dir).ok_or_else(|| ApiError::local("no_model", "No speech-to-text model on this computer yet."))?;
+    let path = find_stt_model(&dir, &load_conf(&app)).ok_or_else(|| ApiError::local("no_model", "No speech-to-text model on this computer yet."))?;
     let inner = local.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = inner.stt.try_lock().map_err(|_| ApiError::local("busy", "Still transcribing the last recording."))?;
@@ -286,6 +535,7 @@ mod ffi {
     extern "C" {
         fn pp_chat_open(model_path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, err: *mut c_char, err_len: usize) -> *mut PpChat;
         fn pp_chat_reply(chat: *mut PpChat, msgs: *const PpMsg, n: usize, max_tokens: c_int, temperature: f32, cb: Option<PieceCb>, user: *mut c_void, err: *mut c_char, err_len: usize) -> c_int;
+        fn pp_chat_reply_json(chat: *mut PpChat, messages_json: *const c_char, tools_json: *const c_char, max_tokens: c_int, temperature: f32, cb: Option<PieceCb>, user: *mut c_void, rc: *mut c_int, err: *mut c_char, err_len: usize) -> *mut c_char;
         fn pp_chat_model_name(chat: *const PpChat) -> *const c_char;
         fn pp_chat_close(chat: *mut PpChat);
         fn pp_stt_open(model_path: *const c_char, err: *mut c_char, err_len: usize) -> *mut PpStt;
@@ -337,6 +587,32 @@ mod ffi {
             let mut err = [0 as c_char; 512];
             let rc = unsafe { pp_chat_reply(self.0, raw.as_ptr(), raw.len(), max_tokens, temperature, Some(trampoline), user, err.as_mut_ptr(), err.len()) };
             if rc >= 0 { Ok(rc) } else { Err(rc) }
+        }
+    }
+
+    impl Chat {
+        /// With tools: the conversation and tools as OpenAI JSON. Ok(the answer as JSON) or Err(-2 doesn't fit / -1).
+        pub fn reply_json(&mut self, messages: &str, tools: &str, max_tokens: i32, temperature: f32, mut on_piece: impl FnMut(&str) -> bool) -> Result<String, i32> {
+            extern "C" fn trampoline(piece: *const c_char, user: *mut c_void) -> c_int {
+                let f = unsafe { &mut *(user as *mut &mut dyn FnMut(&str) -> bool) };
+                let s = unsafe { CStr::from_ptr(piece) }.to_string_lossy();
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&s))) {
+                    Ok(true) => 1,
+                    _ => 0,
+                }
+            }
+            let (m, t) = (ctext(messages), ctext(tools));
+            let mut f: &mut dyn FnMut(&str) -> bool = &mut on_piece;
+            let user = &mut f as *mut &mut dyn FnMut(&str) -> bool as *mut c_void;
+            let mut err = [0 as c_char; 512];
+            let mut rc: c_int = -1;
+            let out = unsafe { pp_chat_reply_json(self.0, m.as_ptr(), t.as_ptr(), max_tokens, temperature, Some(trampoline), user, &mut rc, err.as_mut_ptr(), err.len()) };
+            if out.is_null() {
+                return Err(if rc == -2 { -2 } else { -1 });
+            }
+            let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+            unsafe { pp_free(out as *mut c_void) };
+            Ok(text)
         }
     }
 
@@ -399,6 +675,7 @@ mod ffi {
         pub fn open(_: &Path, _: i32) -> Result<Self, i32> { Err(-1) }
         pub fn name(&self) -> String { String::new() }
         pub fn reply(&mut self, _: &[(&str, &str)], _: i32, _: f32, _: impl FnMut(&str) -> bool) -> Result<i32, i32> { Err(-1) }
+        pub fn reply_json(&mut self, _: &str, _: &str, _: i32, _: f32, _: impl FnMut(&str) -> bool) -> Result<String, i32> { Err(-1) }
     }
     pub struct Stt;
     impl Stt {
@@ -416,15 +693,30 @@ mod tests {
         let d = std::env::temp_dir().join(format!("pp-local-ai-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
+        let none = Conf::default();
         std::fs::write(d.join("a-other.gguf"), b"").unwrap();
         std::fs::write(d.join("mmproj-x.gguf"), b"").unwrap();
-        assert_eq!(find_chat_model(&d).unwrap().file_name().unwrap(), "a-other.gguf");
-        std::fs::write(d.join("gemma-4-E4B-it-Q4_K_M.gguf"), b"").unwrap();
-        assert_eq!(find_chat_model(&d).unwrap().file_name().unwrap(), "gemma-4-E4B-it-Q4_K_M.gguf");
-        assert!(find_stt_model(&d).is_none());
+        std::fs::write(d.join("ggml-vocab-llama.gguf"), b"").unwrap();
+        assert_eq!(find_chat_model(&d, &none).unwrap().file_name().unwrap(), "a-other.gguf");
+        // In a subfolder, as Lotus and LM Studio keep them; the preferred one wins wherever it is.
+        std::fs::create_dir_all(d.join("google/gemma")).unwrap();
+        std::fs::write(d.join("google/gemma/gemma-4-E4B-it-Q4_K_M.gguf"), b"").unwrap();
+        assert_eq!(find_chat_model(&d, &none).unwrap(), d.join("google/gemma/gemma-4-E4B-it-Q4_K_M.gguf"));
+        // Split models count once.
+        std::fs::write(d.join("big-00001-of-00002.gguf"), b"").unwrap();
+        std::fs::write(d.join("big-00002-of-00002.gguf"), b"").unwrap();
+        assert_eq!(list_models(&d, Kind::Chat), vec!["a-other.gguf", "big-00001-of-00002.gguf", "google/gemma/gemma-4-E4B-it-Q4_K_M.gguf"]);
+        // The person's choice wins; a choice whose file is gone falls back to automatic.
+        let pick = Conf { chat: Some("a-other.gguf".into()), ..Default::default() };
+        assert_eq!(find_chat_model(&d, &pick).unwrap().file_name().unwrap(), "a-other.gguf");
+        let gone = Conf { chat: Some("missing.gguf".into()), ..Default::default() };
+        assert_eq!(find_chat_model(&d, &gone).unwrap().file_name().unwrap(), "gemma-4-E4B-it-Q4_K_M.gguf");
+        assert!(find_stt_model(&d, &none).is_none());
         std::fs::write(d.join("ggml-large-v3-turbo.bin"), b"").unwrap();
         std::fs::write(d.join("ggml-large-v3.bin"), b"").unwrap();
-        assert_eq!(find_stt_model(&d).unwrap().file_name().unwrap(), "ggml-large-v3.bin");
+        std::fs::write(d.join("ggml-silero-v5.1.2.bin"), b"").unwrap();
+        assert_eq!(find_stt_model(&d, &none).unwrap().file_name().unwrap(), "ggml-large-v3.bin");
+        assert_eq!(list_models(&d, Kind::Stt), vec!["ggml-large-v3-turbo.bin", "ggml-large-v3.bin"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

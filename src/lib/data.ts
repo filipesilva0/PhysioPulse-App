@@ -16,6 +16,14 @@ export interface PatientRow {
   active: boolean; therapist_id: string | null; therapist_name: string | null; next_at: string | null; last_at: string | null;
   /** The plan in use (server 0.25+; older servers leave it out). */
   plan?: ListPlan | null;
+  /** Institutions (server 0.28+): a school or care home that sends several children, and the children's link to it. */
+  kind?: PatientKind; institution_id?: string | null; institution_name?: string | null; members?: number | null;
+}
+export type PatientKind = "person" | "institution";
+/** A child on an institution's file. */
+export interface Member {
+  id: string; number: number; name: string; birth_date: string | null; active: boolean; bill_to_institution: boolean;
+  therapist_id: string | null; therapist_name: string | null; next_at: string | null; last_at: string | null;
 }
 /** The patient's main plan in the list: name, kind and (server permitting) what's left. */
 export interface ListPlan { name_pt: string; name_en: string; kind: "pack" | "monthly"; status: "active" | "paused"; remaining?: number | null; sessions?: number | null; used_month?: number }
@@ -25,12 +33,28 @@ export interface PatientRec {
   phone: string | null; email: string | null; address: string | null; guardian_name: string | null; guardian_phone: string | null;
   lang: Lang; reminders: "sms" | "email" | "none"; therapist_id: string | null; therapist_name: string | null; admin_note: string;
   active: boolean; anonymised_at: string | null; created_at: string; updated_at: string;
+  /** "Como paga": a per-visit price other than the usual one (null = the usual price). */
+  price_product_id: string | null;
+
+  /** Server 0.28+. An institution uses guardian_name/guardian_phone for its contact person. */
+  kind?: PatientKind; institution_id?: string | null; bill_to_institution?: boolean;
 }
 
-export interface Region { region: string; symptoms: string[]; notes: string }
+/** Pain 0–10 now/worst/best, constant or intermittent, and where it spreads were added on 8 Dec 2026 (optional). */
+export interface Region {
+  region: string; symptoms: string[]; notes: string;
+  pain_now?: number | null; pain_worst?: number | null; pain_best?: number | null; pattern?: "" | "constant" | "intermittent"; spreads?: string;
+}
+/** The anamnesis's details (8 Dec 2026 redesign): one flat object, keys as in server/src/anamnesis.rs. Lists hold the
+ *  keys of the chips below, or the person's own words for "Outro…". */
+export type AnDetails = Partial<Record<"course" | "previous" | "worst_time" | "irritability" | "behaviour_notes" | "limits" | "profession" | "dominance"
+  | "school" | "referred_by" | "concern" | "surgeries" | "allergies" | "flags_on" | "psycho_notes" | "activity" | "smoking" | "alcohol" | "birth"
+  | "milestones" | "imaging" | "previous_care" | "impression", string> & Record<"worse" | "better" | "conditions" | "psycho" | "flags_no", string[]>>;
 export interface Anamnesis {
   main_complaint: string; history: string; medication: string; medical_history: string; goals: string;
   regions: Region[]; red_flags: string[]; updated_at: string; updated_by_name: string | null;
+  /** Absent on servers before 0.28.0. */
+  template?: "adult" | "child"; details?: AnDetails;
 }
 
 export type Block =
@@ -83,6 +107,9 @@ export interface PatientFile {
   anamnesis?: Anamnesis | null; notes?: Note[]; tests?: TestResult[]; documents?: DocumentRow[];
   /** Packages and plans in use (active or paused); server 0.25+. */
   plans?: Plan[];
+  /** A child's institution, and an institution's children (server 0.28+). */
+  institution?: { id: string; number: number; name: string; phone: string | null; email: string | null } | null;
+  members?: Member[];
 }
 
 export type ApptKind = "session" | "assessment" | "class" | "home" | "block";
@@ -267,22 +294,68 @@ export const BLOCK_LABELS: [string, T2, string][] = [
 ];
 export const blockLabel = (title: string, lang: Lang) => { const b = BLOCK_LABELS.find((x) => x[0] === title); return b ? pick(b[1], lang) : title || pick(KIND.block, lang); };
 
+// The anamnesis's words (8 Dec 2026). The server has the same lists in server/src/anamnesis.rs.
 export const REGIONS: [string, T2][] = [
-  ["cervical", ["Coluna cervical", "Cervical spine"]], ["thoracic", ["Coluna dorsal", "Thoracic spine"]], ["lumbar", ["Coluna lombar", "Lumbar spine"]],
+  ["head", ["Cabeça e mandíbula", "Head and jaw"]], ["cervical", ["Coluna cervical", "Cervical spine"]], ["thoracic", ["Coluna dorsal", "Thoracic spine"]],
+  ["ribs", ["Grelha costal", "Ribs"]], ["lumbar", ["Coluna lombar", "Lumbar spine"]], ["pelvis", ["Pelve e sacroilíaca", "Pelvis and sacroiliac"]],
   ["shoulder_r", ["Ombro direito", "Right shoulder"]], ["shoulder_l", ["Ombro esquerdo", "Left shoulder"]], ["elbow_r", ["Cotovelo direito", "Right elbow"]],
-  ["elbow_l", ["Cotovelo esquerdo", "Left elbow"]], ["wrist_hand", ["Punho e mão", "Wrist and hand"]], ["hip", ["Anca", "Hip"]],
-  ["knee_r", ["Joelho direito", "Right knee"]], ["knee_l", ["Joelho esquerdo", "Left knee"]], ["ankle_foot", ["Tornozelo e pé", "Ankle and foot"]],
+  ["elbow_l", ["Cotovelo esquerdo", "Left elbow"]], ["wrist_r", ["Punho e mão direitos", "Right wrist and hand"]], ["wrist_l", ["Punho e mão esquerdos", "Left wrist and hand"]],
+  ["hip_r", ["Anca direita", "Right hip"]], ["hip_l", ["Anca esquerda", "Left hip"]], ["knee_r", ["Joelho direito", "Right knee"]], ["knee_l", ["Joelho esquerdo", "Left knee"]],
+  ["ankle_r", ["Tornozelo e pé direitos", "Right ankle and foot"]], ["ankle_l", ["Tornozelo e pé esquerdos", "Left ankle and foot"]],
 ];
-export const regionLabel = (k: string, lang: Lang) => { const r = REGIONS.find((x) => x[0] === k); return r ? pick(r[1], lang) : k; };
+/** Regions saved before 8 Dec 2026, without a side: still shown, no longer offered. */
+const OLD_REGIONS: [string, T2][] = [["wrist_hand", ["Punho e mão", "Wrist and hand"]], ["hip", ["Anca", "Hip"]], ["ankle_foot", ["Tornozelo e pé", "Ankle and foot"]]];
+export const regionLabel = (k: string, lang: Lang) => { const r = REGIONS.find((x) => x[0] === k) ?? OLD_REGIONS.find((x) => x[0] === k); return r ? pick(r[1], lang) : k; };
 export const SYMPTOMS: [string, T2][] = [
   ["pain", ["Dor", "Pain"]], ["stiffness", ["Rigidez", "Stiffness"]], ["weakness", ["Fraqueza", "Weakness"]], ["tingling", ["Formigueiro", "Tingling"]],
-  ["numbness", ["Dormência", "Numbness"]], ["swelling", ["Edema", "Swelling"]], ["instability", ["Instabilidade", "Instability"]], ["cramps", ["Cãibras", "Cramps"]],
+  ["numbness", ["Dormência", "Numbness"]], ["burning", ["Ardor", "Burning"]], ["swelling", ["Edema", "Swelling"]], ["instability", ["Instabilidade", "Instability"]],
+  ["locking", ["Bloqueio", "Locking"]], ["clicking", ["Estalidos", "Clicking"]], ["cramps", ["Cãibras", "Cramps"]],
 ];
 export const symptomLabel = (k: string, lang: Lang) => { const r = SYMPTOMS.find((x) => x[0] === k); return r ? pick(r[1], lang) : k; };
-export const RED_FLAGS: [string, T2][] = [
-  ["weight_loss", ["Perda de peso", "Weight loss"]], ["fever", ["Febre", "Fever"]], ["night_pain", ["Dor noturna", "Night pain"]],
-  ["neuro", ["Alterações neurológicas", "Neurological changes"]], ["trauma", ["Trauma recente", "Recent trauma"]],
+/** Screening questions; the third item is a hint shown under the question. */
+export const RED_FLAGS: [string, T2, T2?][] = [
+  ["weight_loss", ["Perda de peso sem explicação", "Unexplained weight loss"]], ["fever", ["Febre", "Fever"]], ["unwell", ["Mal-estar geral", "Feeling generally unwell"]],
+  ["night_pain", ["Dor noturna constante, que não muda com a posição", "Constant night pain that doesn’t change with position"]],
+  ["cancer", ["História de cancro", "History of cancer"]], ["trauma", ["Trauma recente ou queda", "Recent trauma or fall"]],
+  ["cauda", ["Alterações na bexiga ou intestino", "Bladder or bowel changes"], ["ou dormência na zona da sela", "or numbness in the saddle area"]],
+  ["neuro", ["Fraqueza ou dormência a piorar", "Worsening weakness or numbness"]],
+  ["vbi", ["Tonturas, visão dupla, dificuldade em falar ou engolir", "Dizziness, double vision, trouble speaking or swallowing"], ["sobretudo na coluna cervical", "mainly for the neck"]],
+  ["steroids", ["Corticoides durante muito tempo", "Long-term steroids"]], ["first_over50", ["Primeiro episódio depois dos 50 anos", "First episode after age 50"]],
 ];
+export const redFlagLabel = (k: string, lang: Lang) => { const r = RED_FLAGS.find((x) => x[0] === k); return r ? pick(r[1], lang) : k; };
+export const WORSE: [string, T2][] = [
+  ["sitting", ["Sentado", "Sitting"]], ["standing", ["De pé", "Standing"]], ["walking", ["Andar", "Walking"]], ["running", ["Correr", "Running"]],
+  ["bending", ["Dobrar-se", "Bending"]], ["lifting", ["Pegar em pesos", "Lifting"]], ["stairs", ["Escadas", "Stairs"]], ["reaching", ["Elevar o braço", "Reaching up"]],
+  ["driving", ["Conduzir", "Driving"]], ["computer", ["Computador", "Computer work"]], ["lying", ["Deitado", "Lying down"]], ["looking_up", ["Olhar para cima", "Looking up"]],
+  ["coughing", ["Tossir ou espirrar", "Coughing or sneezing"]],
+];
+export const BETTER: [string, T2][] = [
+  ["rest", ["Repouso", "Rest"]], ["heat", ["Calor", "Heat"]], ["ice", ["Gelo", "Ice"]], ["movement", ["Movimento", "Movement"]], ["position", ["Mudar de posição", "Changing position"]],
+  ["stretching", ["Alongar", "Stretching"]], ["massage", ["Massagem", "Massage"]], ["medication", ["Medicação", "Medication"]],
+];
+export const CONDITIONS: [string, T2][] = [
+  ["diabetes", ["Diabetes", "Diabetes"]], ["hypertension", ["Hipertensão", "High blood pressure"]], ["heart", ["Doença cardíaca", "Heart disease"]],
+  ["respiratory", ["Doença respiratória", "Lung disease"]], ["osteoporosis", ["Osteoporose", "Osteoporosis"]], ["rheumatic", ["Doença reumática", "Rheumatic disease"]],
+  ["thyroid", ["Doença da tiroide", "Thyroid disease"]], ["neurological", ["Doença neurológica", "Neurological disease"]], ["cancer", ["Cancro, atual ou passado", "Cancer, now or before"]],
+  ["anticoagulants", ["Toma anticoagulantes", "Takes blood thinners"]], ["pregnancy", ["Gravidez", "Pregnancy"]],
+];
+export const PSYCHO: [string, T2][] = [
+  ["stress", ["Stress", "Stress"]], ["poor_sleep", ["Dorme mal", "Sleeps badly"]], ["low_mood", ["Humor em baixo", "Low mood"]], ["anxiety", ["Ansiedade", "Anxiety"]],
+  ["fear", ["Medo de se mexer", "Afraid to move"]], ["catastrophising", ["Pensa no pior", "Expects the worst"]], ["work", ["Problemas no trabalho", "Problems at work"]],
+  ["sick_leave", ["De baixa", "On sick leave"]], ["claim", ["Processo de seguro ou tribunal", "Insurance or court claim"]],
+];
+/** One choice each; the label is what the read view shows. */
+export const AN_CHOICES: Record<"course" | "worst_time" | "irritability" | "dominance" | "smoking" | "alcohol" | "pattern", [string, T2][]> = {
+  course: [["better", ["A melhorar", "Getting better"]], ["same", ["Igual", "The same"]], ["worse", ["A piorar", "Getting worse"]], ["varies", ["Varia", "It varies"]]],
+  worst_time: [["morning", ["De manhã", "Morning"]], ["evening", ["Ao fim do dia", "Evening"]], ["night", ["À noite", "Night"]], ["same", ["Igual", "Same all day"]]],
+  irritability: [["low", ["Baixa", "Low"]], ["moderate", ["Moderada", "Moderate"]], ["high", ["Alta", "High"]]],
+  dominance: [["right", ["Destro", "Right-handed"]], ["left", ["Esquerdino", "Left-handed"]], ["both", ["Ambidestro", "Both hands"]]],
+  smoking: [["no", ["Não fuma", "Doesn’t smoke"]], ["yes", ["Fuma", "Smokes"]], ["former", ["Ex-fumador", "Used to smoke"]]],
+  alcohol: [["no", ["Não bebe", "Doesn’t drink"]], ["occasional", ["Às vezes", "Occasionally"]], ["regular", ["Com regularidade", "Regularly"]]],
+  pattern: [["constant", ["Constante", "Constant"]], ["intermittent", ["Intermitente", "Comes and goes"]]],
+};
+/** A list's chip label, or the person's own words. */
+export const wordLabel = (list: [string, T2][], k: string, lang: Lang) => { const r = list.find((x) => x[0] === k); return r ? pick(r[1], lang) : k; };
 
 export const CONSENT_KINDS: [ConsentKind, T2][] = [
   ["treatment", ["Consentimento informado para tratamento", "Informed consent for treatment"]],

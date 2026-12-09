@@ -51,6 +51,14 @@ r = call('PUT', f'/patients/{maria}/anamnesis', ther, {'main_complaint': 'Lombal
          'regions': [{'region': 'lumbar', 'symptoms': ['dor', 'rigidez'], 'notes': 'pior de manhã'}], 'red_flags': []})
 ok(r.status_code == 200, 'therapist writes anamnesis with regions')
 ok(call('PUT', f'/patients/{maria}/anamnesis', ther, {'regions': 'lumbar'}).status_code == 400, 'regions must be a list')
+# 8 Dec 2026 redesign: adult/child template and a flat object of details; the old fields are untouched.
+r = call('PUT', f'/patients/{maria}/anamnesis', ther, {'template': 'adult', 'details': {'course': 'worse', 'worse': ['sitting', 'Saltar'], 'flags_no': ['fever'], 'impression': 'Lombalgia mecânica'}})
+ok(r.status_code == 200, 'therapist saves the new anamnesis details')
+ok(call('PUT', f'/patients/{maria}/anamnesis', ther, {'template': 'teen'}).status_code == 400, 'template is adult or child')
+ok(call('PUT', f'/patients/{maria}/anamnesis', ther, {'details': ['x']}).status_code == 400, 'details must be an object')
+ok(call('PUT', f'/patients/{maria}/anamnesis', ther, {'details': None}).status_code == 400, 'details cannot be removed')
+ok(call('PUT', f'/patients/{maria}/anamnesis', ther, {'details': {'notes': 'x' * 70000}}).status_code == 400, 'details are size-limited')
+ok(call('PUT', f'/patients/{maria}/anamnesis', recep, {'details': {}}).status_code == 403, 'reception cannot write the new details either')
 r = call('POST', f'/patients/{maria}/notes', ther, {'template': 'lombalgia', 'blocks': [{'type': 'slider', 'label': 'Dor', 'value': 6}], 'text': 'S: dor 6/10'})
 note = r.json()['id']; ok(r.status_code == 200, 'therapist starts a progress note')
 ok(call('POST', f'/patients/{maria}/notes', recep, {'text': 'x'}).status_code == 403, 'reception cannot write notes')
@@ -83,6 +91,7 @@ ok(r.status_code == 200 and r.json()['expires_on'] is None, 'consent without exp
 # ── the patient file: full vs reduced, and the access log ──
 f = call('GET', f'/patients/{maria}', ther).json()
 ok(f['view'] == 'full' and f['anamnesis']['main_complaint'] == 'Lombalgia' and len(f['notes']) == 1 and len(f['tests']) == 2, 'therapist sees the full file')
+ok(f['anamnesis']['template'] == 'adult' and f['anamnesis']['details']['worse'] == ['sitting', 'Saltar'] and f['anamnesis']['goals'] == 'Voltar a correr', 'file returns the template and details, old fields kept')
 ok(f['prescriptions'][0]['remaining'] == 3, 'prescription shows 3 sessions remaining')
 f = call('GET', f'/patients/{maria}', recep).json()
 ok(f['view'] == 'reduced' and all(k not in f for k in ('anamnesis', 'notes', 'tests')), 'reception gets no clinical fields (server-side)')

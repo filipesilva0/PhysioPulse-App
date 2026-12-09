@@ -1,6 +1,6 @@
 # PhysioPulse on-device AI: one shared library (libphysiopulse_ai) with a small C interface
-# (include/physiopulse_ai.h) for the Tauri app, with llama.cpp built into it statically. It ships in the app bundle
-# (Contents/Frameworks).
+# (include/physiopulse_ai.h) for the Tauri app, with llama.cpp built into it statically. It ships in the app: Mac
+# Contents/Frameworks/libphysiopulse_ai.dylib (Metal), Windows physiopulse_ai.dll next to the .exe (CPU).
 #
 # Built by src-tauri/build.rs through the `cmake` crate. Sources come from tools/local-ai/setup.sh:
 #   vendor/llama.cpp     llama.cpp at a pinned tag (chat; its ggml is the one both use)
@@ -34,11 +34,21 @@ set(LLAMA_BUILD_SERVER     OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_APP        OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD       OFF CACHE BOOL "" FORCE)
 set(LLAMA_OPENSSL          OFF CACHE BOOL "" FORCE)
+# A generic build, not one tuned to the build machine: it must run on any M1–M4 Mac, and on any Windows PC from the
+# last ten years (with GGML_NATIVE off, ggml turns on SSE4.2, AVX, AVX2, FMA, F16C and BMI2, and nothing newer).
+set(GGML_NATIVE                  OFF CACHE BOOL "" FORCE)
+set(GGML_AVX512                  OFF CACHE BOOL "" FORCE)
 if (APPLE)
-    # Metal for the GPU, its shaders inside the library; a generic arm64 build so it runs on any M1–M4 Mac.
+    # Metal for the GPU, its shaders inside the library.
     set(GGML_METAL               ON  CACHE BOOL "" FORCE)
     set(GGML_METAL_EMBED_LIBRARY ON  CACHE BOOL "" FORCE)
-    set(GGML_NATIVE              OFF CACHE BOOL "" FORCE)
+endif()
+if (MSVC)
+    # Windows (8 Dec 2026): the C/C++ runtime goes inside the DLL (/MT), so the PC needs no Visual C++
+    # Redistributable; the sources are UTF-8, and whisper.cpp is one very large file.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>" "$<$<COMPILE_LANGUAGE:CXX>:/bigobj>")
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES NOMINMAX)
 endif()
 add_subdirectory("${PP_LLAMA_DIR}" llama.cpp EXCLUDE_FROM_ALL)
 

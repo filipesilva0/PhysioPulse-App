@@ -36,12 +36,15 @@ final class Recorder {
     private var sending = false
     private var ticker: Task<Void, Never>?
     private var interruptions: NSObjectProtocol?
+    private var configChanges: NSObjectProtocol?
+    private var resets: NSObjectProtocol?
 
     private static let pieceBytes = 16_000 * 2 * 30
 
     // ───────── start ─────────
 
-    func start(patientId: String, name: String, template: String, appointmentId: String?) async throws {
+    /// `patientId` nil: quick record (8 Dec 2026), linked to a patient afterwards from Hoje › Por associar.
+    func start(patientId: String?, name: String, template: String, appointmentId: String?) async throws {
         guard !isActive else { return }
         error = nil
         state = .starting
@@ -50,13 +53,15 @@ final class Recorder {
                 throw APIError.local("mic", "Permita o microfone ao PhysioPulse em Definições › PhysioPulse.", "Allow the microphone for PhysioPulse in Settings › PhysioPulse.")
             }
             let s = AVAudioSession.sharedInstance()
-            try s.setCategory(.record, mode: .default, options: [])
+            // Keeps recording with the screen locked or another app open (UIBackgroundModes: audio); iOS shows the
+            // red microphone indicator meanwhile. Bluetooth headsets may be used as the microphone.
+            try s.setCategory(.record, mode: .default, options: [.allowBluetooth])
             try s.setActive(true)
 
             var body: [String: Any] = ["template": template, "blocks": NoteTemplates.blocks(template).map(\.json), "lang": Prefs.shared.lang.rawValue]
             body["appointment_id"] = appointmentId ?? NSNull()
             struct Started: Decodable { var id: String }
-            let r = try await API.shared.send("POST", "/patients/\(patientId)/recordings", body, as: Started.self)
+            let r = try await API.shared.send("POST", patientId.map { "/patients/\($0)/recordings" } ?? "/recordings", body, as: Started.self)
             recordingId = r.id
             self.patientId = patientId
             patientName = name
@@ -79,7 +84,8 @@ final class Recorder {
         }
     }
 
-    private func startEngine() throws {
+    /// `keep`: a restart in the middle of a recording keeps what was captured and not yet sent.
+    private func startEngine(keep: Bool = false) throws {
         let e = AVAudioEngine()
         let input = e.inputNode
         let inFormat = input.outputFormat(forBus: 0)
@@ -87,7 +93,7 @@ final class Recorder {
               let conv = AVAudioConverter(from: inFormat, to: out) else {
             throw APIError.local("mic", "Não foi possível usar o microfone.", "Couldn’t use the microphone.")
         }
-        capture.reset(converter: conv, format: out)
+        if keep { capture.swap(converter: conv) } else { capture.reset(converter: conv, format: out) }
         let cap = capture
         input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { buf, _ in cap.add(buf) }
         e.prepare()
@@ -106,6 +112,9 @@ final class Recorder {
 
     private func tick() {
         guard state == .recording || state == .paused || state == .finishing else { return }
+        // The system can stop the audio engine on its own (screen lock with a route change, Siri, another app taking
+        // the microphone): start it again, so a locked phone keeps recording (owner, 8 Dec 2026).
+        if state == .recording, engine?.isRunning != true { restartEngine() }
         seconds = capture.seconds
         level = state == .recording ? capture.level : 0
         if capture.pendingBytes >= Self.pieceBytes { enqueue(capture.take()) }
@@ -137,6 +146,16 @@ final class Recorder {
         }
     }
 
+    /// Starts the microphone again after the system stopped it. A changed input (headset in or out) needs a new tap.
+    private func restartEngine() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if let e = engine, (try? e.start()) != nil, e.isRunning { return }
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+        do { try startEngine(keep: true) } catch {} // tried again on the next tick
+    }
+
     func pause() {
         guard state == .recording else { return }
         engine?.pause()
@@ -157,7 +176,18 @@ final class Recorder {
                 guard let self, let raw, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
                 // A phone call: pause; when it ends, carry on.
                 if type == .began, self.state == .recording { self.capture.paused = true; self.state = .paused }
-                if type == .ended, self.state == .paused { try? AVAudioSession.sharedInstance().setActive(true); self.resume() }
+                if type == .ended, self.state == .paused, !self.stopped { try? AVAudioSession.sharedInstance().setActive(true); self.resume() }
+            }
+        }
+        configChanges = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in if let self, self.state == .recording { self.restartEngine() } }
+        }
+        resets = NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.state == .recording || self.state == .paused else { return }
+                try? AVAudioSession.sharedInstance().setCategory(.record, mode: .default, options: [.allowBluetooth])
+                self.engine = nil
+                if self.state == .recording { self.restartEngine() }
             }
         }
     }
@@ -220,8 +250,8 @@ final class Recorder {
 
     private func reset() {
         ticker?.cancel(); ticker = nil
-        if let o = interruptions { NotificationCenter.default.removeObserver(o) }
-        interruptions = nil
+        for o in [interruptions, configChanges, resets].compactMap({ $0 }) { NotificationCenter.default.removeObserver(o) }
+        interruptions = nil; configChanges = nil; resets = nil
         state = .idle
         seconds = 0; level = 0; offline = false; stopped = false
         queue = []; recordingId = nil
@@ -241,6 +271,11 @@ private final class Capture: @unchecked Sendable {
 
     func reset(converter: AVAudioConverter?, format: AVAudioFormat?) {
         lock.withLock { self.converter = converter; self.format = format; buffer = Data(); samples = 0; _level = 0; paused = false }
+    }
+
+    /// A new microphone format after a restart; the audio captured so far stays.
+    func swap(converter: AVAudioConverter) {
+        lock.withLock { self.converter = converter; paused = false }
     }
 
     func add(_ buf: AVAudioPCMBuffer) {

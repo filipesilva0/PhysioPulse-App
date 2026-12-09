@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileDown, FileSignature, FileText, History, Lock,
-  MoreHorizontal, Mic, PenLine, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
+  MoreHorizontal, Mic, PenLine, Building2, Link2, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
 } from "lucide-react";
 import { useApp, eur, type Lang } from "../lib/ctx";
-import { c2e, methodLabel, owedKey, owedLabel, planName, planStatusLabel, type Payment, type PatientMoney, type Plan } from "../lib/money";
-import { ChangePlan, InvoiceSheet, InvoiceViewer, SellPlan, VoidPayment } from "../components/MoneySheets";
+import { c2e, methodLabel, owedKey, owedLabel, planName, planStatusLabel, productName, type Payment, type PatientMoney, type Plan, type Product } from "../lib/money";
+import { ChangePlan, InvoiceViewer, SellPlan, SessionCountSheet, VisitPriceSheet, canFixPayment, paymentItems } from "../components/MoneySheets";
 import { openMenu } from "../components/menus";
 import { api, download, isErr } from "../lib/api";
 import {
-  useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, REGIONS, SYMPTOMS, RED_FLAGS, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
+  useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, redFlagLabel, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
   regionLabel, symptomLabel, consentLabel, kindLabel, statusLabel, ymd, docKindLabel, fileSize, DOC_ACCEPT, serverMade,
   type Anamnesis, type Block, type DocKind, type DocumentRow, type ConsentKind, type ConsentRow, type ConsentText, type ConsentFull, type Note, type PatientFile,
-  type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
+  type Member, type PatientRec, type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
 } from "../lib/data";
 import { Layout, Toolbar } from "../components/Layout";
 import { Avatar, Badge, Empty, Field, Head, Seg, Sheet, SkelRows, Sparkline } from "../components/ui";
@@ -24,8 +24,13 @@ import { DischargeLetter, ReimbursementPack } from "../components/LetterSheets";
 import { AnonymisePatient, DeletePatient, ExportRecord } from "../components/LegalSheets";
 import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { DraftCard, RecordSheet, Recordings, useRec, type RecordingDraft } from "../components/Recording";
+import { DictateButton } from "../components/LocalChat";
+import { useLocalStatus } from "../lib/localAi";
+import { writeSummary } from "../lib/summary";
 import { PortalAccess } from "../components/PortalSheets";
+import { PatientPicker } from "../components/PatientPicker";
 import { anamnesisDrafts, noteDrafts, type NoteDraft } from "../lib/drafts";
+import { Anamnese } from "../components/Anamnese";
 
 /** Another page can ask for a tab when it opens a file (Today › A seguir › Nota de evolução). */
 export const patientNav: { tab: Tab | null } = { tab: null };
@@ -36,7 +41,7 @@ export default function Patients() {
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-  const [filter, setFilter] = useState<"all" | "booked">("all");
+  const [filter, setFilter] = useState<"all" | "booked" | "inst">("all");
   const clinical = role !== "reception";
   const allowed: Tab[] = clinical ? ["summary", "anamnese", "notes", "tests", "rx", "consents", "docs", "pay"] : ["summary", "rx", "consents", "docs", "pay"];
   const [tab, setTab] = useState<Tab>(allowed[0]);
@@ -49,7 +54,8 @@ export default function Patients() {
   const list = useApi<PatientRow[]>(`/patients?limit=${pages * PAGE + 1}${dq ? `&q=${encodeURIComponent(dq)}` : ""}`, { keep: true });
   const more = (list.data?.length ?? 0) > pages * PAGE;
   const { data: ths } = useApi<Therapist[]>("/therapists");
-  const rows = (list.data ?? []).slice(0, pages * PAGE).filter((x) => filter === "all" || x.next_at);
+  const rows = (list.data ?? []).slice(0, pages * PAGE).filter((x) => filter === "all" || (filter === "inst" ? x.kind === "institution" : x.next_at));
+  const hasInst = (list.data ?? []).some((x) => x.kind === "institution") || filter === "inst";
   const file = useApi<PatientFile>(patientId ? `/patients/${patientId}` : null);
   const f = file.data && file.data.patient.id === patientId ? file.data : undefined;
   useEffect(() => { setPatientName(f?.patient.name ?? ""); }, [f?.patient.name]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -72,7 +78,7 @@ export default function Patients() {
     const total = Math.min(list.data?.length ?? 0, pages * PAGE);
     return (
       <Layout label={L("Utentes", "Patients")}>
-        <Toolbar center={<Seg label={L("Mostrar", "Show")} value={filter} onChange={setFilter} options={[["all", L("Todos", "All")], ["booked", L("Com marcação", "Booked")]]} />}
+        <Toolbar center={<Seg label={L("Mostrar", "Show")} value={filter} onChange={setFilter} options={[["all", L("Todos", "All")], ["booked", L("Com marcação", "Booked")], ...(hasInst ? [["inst", L("Instituições", "Institutions")] as ["inst", string]] : [])]} />}
           actions={<button className="btn pri" onClick={() => openSheet(<NewPatient />)}><UserPlus />{L("Novo utente…", "New Patient…")}</button>} />
         <div className="wrap foco">
           <div className="foco-head"><h1><Users className="foco-ic" aria-hidden="true" />{L("Utentes", "Patients")}</h1></div>
@@ -87,13 +93,20 @@ export default function Patients() {
               </div>
               {list.error && <p className="err">{list.error}</p>}
               {!list.data && !list.error && <SkelRows n={6} label={L("A carregar utentes…", "Loading patients…")} />}
-              {list.data && rows.length === 0 && <p className="small muted">{dq ? L(`Nenhum utente encontrado para “${dq}”.`, `No patients found for “${dq}”.`) : L("Ninguém com marcação.", "No one is booked.")}</p>}
+              {list.data && rows.length === 0 && <p className="small muted">{dq ? L(`Nenhum utente encontrado para “${dq}”.`, `No patients found for “${dq}”.`) : filter === "inst" ? L("Ainda não há instituições.", "No institutions yet.") : L("Ninguém com marcação.", "No one is booked.")}</p>}
               {rows.length > 0 && (
                 <div className="rows plist">
-                  {rows.map((x) => (
+                  {rows.map((x) => x.kind === "institution" ? (
+                    <button key={x.id} className="row" onClick={() => openPatient(x.id)}>
+                      <InstAvatar />
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>{L("Instituição", "Institution")} · n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
+                      <span className="nx s">{kidsLabel(x.members ?? 0, L)}</span>
+                      <ChevronRight size={14} className="chev" />
+                    </button>
+                  ) : (
                     <button key={x.id} className="row" onClick={() => openPatient(x.id)}>
                       <Avatar name={x.name} color={toneFor(ths, x.therapist_id)} />
-                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.institution_name ? ` · ${x.institution_name}` : ""}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
                       <span className="nx s">{x.next_at ? <span title={L("Próxima marcação", "Next appointment")}><CalendarClock size={12} aria-hidden="true" className="nx-ic" /><span className="sr-only">{L("Próxima marcação: ", "Next appointment: ")}</span>{when(x.next_at)}</span> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
                       <ChevronRight size={14} className="chev" />
                     </button>
@@ -124,6 +137,7 @@ export default function Patients() {
   }
 
   const p = f.patient;
+  if (p.kind === "institution") return <InstitutionFile f={f} back={back} />;
   const a = age(p.birth_date);
   const now = new Date().toISOString();
   const next = f.appointments.filter((x) => x.status === "booked" && x.starts_at > now).reverse();
@@ -175,6 +189,7 @@ export default function Patients() {
           )}
           {p.email && <div><dt>Email</dt><dd>{p.email}</dd></div>}
           <div><dt>NIF</dt><dd>{p.nif || "—"}</dd></div>
+          {f.institution && <div><dt>{L("Instituição", "Institution")}</dt><dd><button className="linkbtn" style={{ marginLeft: 0 }} onClick={() => openPatient(f.institution!.id)}>{f.institution.name}</button></dd></div>}
           {p.guardian_name && <div><dt>{L("Encarregado", "Guardian")}</dt><dd>{p.guardian_name}{p.guardian_phone ? `, ${p.guardian_phone}` : ""}</dd></div>}
         </dl>
         {p.admin_note && <p className="small muted" style={{ margin: "-6px 0 14px" }}>{p.admin_note}</p>}
@@ -189,7 +204,7 @@ export default function Patients() {
           <p className="small muted" style={{ marginBottom: 14, display: "flex", gap: 6, alignItems: "center" }}><Lock size={13} />{L("Só profissionais de saúde veem a informação clínica.", "Only health professionals can see clinical information.")}</p>
         )}
         {tab === "summary" && <Summary f={f} clinical={clinical} go={setTab} />}
-        {tab === "anamnese" && <Anamnese key={p.id} pid={p.id} an={f.anamnesis ?? null} />}
+        {tab === "anamnese" && <Anamnese key={p.id} pid={p.id} an={f.anamnesis ?? null} birth={p.birth_date} />}
         {tab === "notes" && <Notes key={p.id} pid={p.id} name={p.name} notes={f.notes ?? []} docs={f.documents ?? []} todayAppt={f.appointments.find((x) => x.status !== "cancelled" && ymd(new Date(x.starts_at)) === ymd(new Date()))?.id ?? null} />}
         {tab === "tests" && <Tests pid={p.id} tests={f.tests ?? []} />}
         {view === "docs" && <DocsView tab={tab}>
@@ -197,7 +212,7 @@ export default function Patients() {
           <section id="pf-consents" aria-labelledby="pf-consents-h"><div className="foco-h"><h2 id="pf-consents-h">{L("Consentimentos", "Consents")}</h2></div><Consents key={p.id} f={f} /></section>
           <section id="pf-docs" aria-labelledby="pf-docs-h"><div className="foco-h"><h2 id="pf-docs-h">{L("Ficheiros", "Files")}</h2></div><Documents f={f} /></section>
         </DocsView>}
-        {tab === "pay" && <Payments pid={p.id} />}
+        {tab === "pay" && <Payments pid={p.id} patient={p} />}
       </div>
     </Layout>
   );
@@ -218,7 +233,7 @@ function Summary({ f, clinical, go }: { f: PatientFile; clinical: boolean; go: (
   const { L, lang } = useApp();
   const now = new Date().toISOString();
   const an = f.anamnesis;
-  const flags = (an?.red_flags ?? []).map((k) => RED_FLAGS.find((r) => r[0] === k)?.[1][lang === "pt" ? 0 : 1] ?? k);
+  const flags = (an?.red_flags ?? []).map((k) => redFlagLabel(k, lang));
   const notes = (f.notes ?? []).filter((n) => n.signed_at).slice(0, 2);
   const rx = f.prescriptions.filter((x) => x.remaining > 0);
   const upcoming = f.appointments.filter((x) => x.status === "booked" && x.starts_at > now).reverse().slice(0, 3);
@@ -233,10 +248,11 @@ function Summary({ f, clinical, go }: { f: PatientFile; clinical: boolean; go: (
         <section className="tile sum-wide" aria-label={L("Queixa e objetivos", "Complaint and goals")}>
           <div className="tile-head"><h2>{L("Queixa e objetivos", "Complaint and goals")}</h2>{more("anamnese", L("Anamnese", "Anamnesis"))}</div>
           {flags.length > 0 && <p className="sum-flags" role="note"><TriangleAlert size={15} />{L("Sinais de alerta: ", "Red flags: ")}{flags.join(", ")}</p>}
-          {an?.main_complaint || an?.goals ? (
+          {an?.main_complaint || an?.goals || an?.details?.impression ? (
             <dl className="sum-dl">
               {an?.main_complaint && <div><dt>{L("Queixa principal", "Main complaint")}</dt><dd>{an.main_complaint}</dd></div>}
               {an?.goals && <div><dt>{L("Objetivos", "Goals")}</dt><dd>{an.goals}</dd></div>}
+              {an?.details?.impression && <div><dt>{L("Impressão clínica", "Clinical impression")}</dt><dd>{an.details.impression}</dd></div>}
               {(an?.regions ?? []).length > 0 && <div><dt>{L("Regiões", "Regions")}</dt><dd>{an!.regions.map((r) => `${regionLabel(r.region, lang)}${r.symptoms.length ? ` (${r.symptoms.map((x) => symptomLabel(x, lang).toLowerCase()).join(", ")})` : ""}`).join(" · ")}</dd></div>}
             </dl>
           ) : <p className="muted">{L("Anamnese ainda por preencher.", "Anamnesis not filled in yet.")}</p>}
@@ -304,197 +320,24 @@ function PatientActions({ f }: { f: PatientFile }) {
   );
   const owner = role === "owner";
   const anon = !!p.anonymised_at;
+  const inst = p.kind === "institution";
   return (
     <div ref={ref} style={{ position: "relative" }}>
       <button className="btn icon round" aria-haspopup="menu" aria-expanded={open} aria-label={L("Mais ações do utente", "More patient actions")} title={L("Mais ações", "More actions")} onClick={() => setOpen(!open)}><MoreHorizontal /></button>
       {open && (
         <div className="menu frosted right" role="menu">
           {item(<UserPen size={14} />, L("Editar dados…", "Edit Details…"), () => openSheet(<PatientDetails patient={p} />), false, anon)}
-          {item(<Globe size={14} />, L("Área de utente…", "Patient Area…"), () => openSheet(<PortalAccess pid={p.id} />), false, anon)}
+          {!inst && item(<Globe size={14} />, L("Área de utente…", "Patient Area…"), () => openSheet(<PortalAccess pid={p.id} />), false, anon)}
           <div className="msep" />
-          {item(<FileDown size={14} />, L("Exportar processo clínico…", "Export Clinical Record…"), () => openSheet(<ExportRecord pid={p.id} name={p.name} number={p.number} />), false, role === "reception")}
-          {item(<Package size={14} />, L("Pacote de reembolso…", "Reimbursement Pack…"), () => openSheet(<ReimbursementPack pid={p.id} name={p.name} />), false, role === "reception" || anon)}
-          {item(<Mail size={14} />, L("Carta de alta…", "Discharge Letter…"), () => openSheet(<DischargeLetter pid={p.id} name={p.name} lang={p.lang} />), false, role === "reception" || anon)}
+          {!inst && item(<FileDown size={14} />, L("Exportar processo clínico…", "Export Clinical Record…"), () => openSheet(<ExportRecord pid={p.id} name={p.name} number={p.number} />), false, role === "reception")}
+          {!inst && item(<Package size={14} />, L("Pacote de reembolso…", "Reimbursement Pack…"), () => openSheet(<ReimbursementPack pid={p.id} name={p.name} />), false, role === "reception" || anon)}
+          {!inst && item(<Mail size={14} />, L("Carta de alta…", "Discharge Letter…"), () => openSheet(<DischargeLetter pid={p.id} name={p.name} lang={p.lang} />), false, role === "reception" || anon)}
           {item(<History size={14} />, L("Registo de acessos", "Access Log"), () => openSheet(<AccessLog patientId={p.id} name={p.name} />), false, !owner)}
           <div className="msep" />
-          {item(<EyeOff size={14} />, L("Anonimizar utente…", "Anonymise Patient…"), () => openSheet(<AnonymisePatient pid={p.id} name={p.name} number={p.number} />), true, !owner || anon)}
-          {item(<Trash2 size={14} />, L("Apagar utente…", "Delete Patient…"), () => openSheet(<DeletePatient pid={p.id} name={p.name} number={p.number} />), true, !owner)}
+          {!inst && item(<EyeOff size={14} />, L("Anonimizar utente…", "Anonymise Patient…"), () => openSheet(<AnonymisePatient pid={p.id} name={p.name} number={p.number} />), true, !owner || anon)}
+          {item(<Trash2 size={14} />, inst ? L("Apagar instituição…", "Delete Institution…") : L("Apagar utente…", "Delete Patient…"), () => openSheet(<DeletePatient pid={p.id} name={p.name} number={p.number} />), true, !owner)}
         </div>
       )}
-    </div>
-  );
-}
-
-// ───────── anamnesis ─────────
-
-const EMPTY_AN = { main_complaint: "", history: "", medication: "", medical_history: "", goals: "", regions: [] as Region[], red_flags: [] as string[] };
-
-type AnSection = "complaint" | "health" | "regions" | "flags";
-
-/** Anamnese: reads like a document; Editar (per section, or the whole form) switches to the form with Cancelar and Guardar.
- *  An empty anamnesis, or one with unsaved changes kept from before, opens straight in the form. */
-function Anamnese({ pid, an }: { pid: string; an: Anamnesis | null }) {
-  const { L, lang, toast } = useApp();
-  const init = useMemo(() => ({ ...EMPTY_AN, ...(an ? { main_complaint: an.main_complaint, history: an.history, medication: an.medication, medical_history: an.medical_history, goals: an.goals, regions: an.regions, red_flags: an.red_flags } : {}) }), [an]);
-  // Unsaved changes survive switching tabs or pages (audit C2): kept in memory until saved or cancelled.
-  const [v, setVState] = useState<typeof init>(() => (anamnesisDrafts.get(pid) as typeof init | undefined) ?? init);
-  const setV = (n: typeof init) => { setVState(n); if (JSON.stringify(n) === JSON.stringify(init)) anamnesisDrafts.delete(pid); else anamnesisDrafts.set(pid, n); };
-  const blank = JSON.stringify(init) === JSON.stringify(EMPTY_AN);
-  const [editing, setEditing] = useState(() => blank || anamnesisDrafts.has(pid));
-  const [open, setOpen] = useState<string[]>(v.regions.slice(0, 1).map((r) => r.region));
-  const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string>();
-  const dirty = JSON.stringify(v) !== JSON.stringify(init);
-  // A newer version from the server (after saving) replaces the form only if nothing is being typed.
-  useEffect(() => { if (!anamnesisDrafts.has(pid)) setVState(init); }, [init]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fields: [keyof typeof EMPTY_AN, string, string][] = [
-    ["main_complaint", L("Queixa principal", "Main complaint"), L("Ex.: dor cervical à direita há 3 meses", "E.g. right-sided neck pain for 3 months")],
-    ["history", L("História da condição atual", "History of current condition"), L("Início, evolução, episódios anteriores", "Onset, course, earlier episodes")],
-    ["goals", L("Objetivos do utente", "Patient goals"), L("Ex.: trabalhar 8 horas sem dor", "E.g. work 8 hours without pain")],
-    ["medication", L("Medicação", "Medication"), ""], ["medical_history", L("Antecedentes", "Medical history"), ""],
-  ];
-  const sections: { id: AnSection; title: string; keys?: (keyof typeof EMPTY_AN)[] }[] = [
-    { id: "complaint", title: L("Queixa e objetivos", "Complaint and goals"), keys: ["main_complaint", "history", "goals"] },
-    { id: "health", title: L("Saúde", "Health"), keys: ["medication", "medical_history"] },
-    { id: "regions", title: L("Regiões e sintomas", "Regions and symptoms") },
-    { id: "flags", title: L("Sinais de alerta", "Red flags") },
-  ];
-  const used = v.regions.map((x) => x.region);
-  const setRegion = (k: string, ch: Partial<Region>) => setV({ ...v, regions: v.regions.map((r) => r.region === k ? { ...r, ...ch } : r) });
-  const startEdit = (sec?: AnSection) => {
-    setEditing(true);
-    if (sec === "regions" && v.regions.length) setOpen(v.regions.map((r) => r.region));
-    setTimeout(() => {
-      const el = sec && document.getElementById(`an-${sec}`);
-      if (!el) return;
-      el.scrollIntoView({ block: "start", behavior: "smooth" });
-      const f = el.querySelector<HTMLElement>("textarea, input, .chip, button:not(.linkbtn)");
-      f?.focus({ preventScroll: true });
-      if (f instanceof HTMLTextAreaElement || (f instanceof HTMLInputElement && f.type === "text")) f.setSelectionRange(f.value.length, f.value.length);
-    }, 40);
-  };
-  const cancel = () => { anamnesisDrafts.delete(pid); setVState(init); setErr(undefined); if (!blank) setEditing(false); };
-  const save = async () => {
-    setBusy(true); setErr(undefined);
-    try { await api("PUT", `/patients/${pid}/anamnesis`, v); anamnesisDrafts.delete(pid); setEditing(false); toast(L("Anamnese guardada", "Anamnesis saved")); }
-    catch (e) { setErr(isErr(e) ? e.message : String(e)); } finally { setBusy(false); }
-  };
-  const savedBy = an?.updated_by_name ? L(`Atualizada por ${an.updated_by_name}, ${fmtDate(an.updated_at, lang)}.`, `Updated by ${an.updated_by_name}, ${fmtDate(an.updated_at, lang)}.`) : "";
-  const head = (sec: (typeof sections)[number], extra?: React.ReactNode) => (
-    <div className="foco-h">
-      <h2>{sec.title}</h2>
-      {extra ?? (!editing && <button className="linkbtn" onClick={() => startEdit(sec.id)} aria-label={L(`Editar ${sec.title.toLowerCase()}`, `Edit ${sec.title.toLowerCase()}`)}>{L("Editar", "Edit")}</button>)}
-    </div>
-  );
-
-  if (!editing) return (
-    <div className="an-read">
-      {sections.map((sec) => (
-        <section key={sec.id} id={`an-${sec.id}`}>
-          {head(sec)}
-          {sec.keys && (() => {
-            const filled = sec.keys.filter((k) => (init[k] as string).trim());
-            return filled.length === 0 ? <p className="an-empty">{L("Nada registado.", "Nothing recorded.")}</p> : (
-              <dl className="an-dl">
-                {fields.filter(([k]) => filled.includes(k)).map(([k, label]) => (
-                  <div key={k}><dt>{label}</dt><dd>{init[k] as string}</dd></div>
-                ))}
-              </dl>
-            );
-          })()}
-          {sec.id === "regions" && (init.regions.length === 0 ? <p className="an-empty">{L("Nenhuma região registada.", "No regions recorded.")}</p> : (
-            <dl className="an-dl">
-              {init.regions.map((r) => (
-                <div key={r.region}>
-                  <dt>{regionLabel(r.region, lang)}</dt>
-                  <dd>{r.symptoms.map((x) => symptomLabel(x, lang)).join(", ") || L("Sem sintomas assinalados", "No symptoms ticked")}{r.notes && <span className="an-note">{r.notes}</span>}</dd>
-                </div>
-              ))}
-            </dl>
-          ))}
-          {sec.id === "flags" && (init.red_flags.length === 0 ? <p className="an-empty">{L("Nenhum assinalado.", "None ticked.")}</p> : (
-            <ul className="an-flags">
-              {init.red_flags.map((k) => { const t = RED_FLAGS.find((r) => r[0] === k)?.[1]; return <li key={k}><TriangleAlert size={14} aria-hidden="true" />{t ? L(t[0], t[1]) : k}</li>; })}
-            </ul>
-          ))}
-        </section>
-      ))}
-      {savedBy && <p className="small muted an-by">{savedBy}</p>}
-    </div>
-  );
-
-  return (
-    <div className="an-edit">
-      {sections.slice(0, 2).map((sec) => (
-        <section key={sec.id} id={`an-${sec.id}`}>
-          {head(sec, <span />)}
-          <div className="grid2">
-            {fields.filter(([k]) => sec.keys!.includes(k)).map(([k, label, ph]) => (
-              <Field key={k} label={label}><textarea className="input" rows={k === "main_complaint" || k === "history" ? 3 : 2} value={v[k] as string} placeholder={ph} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></Field>
-            ))}
-          </div>
-        </section>
-      ))}
-      <section id="an-regions">
-        {head(sections[2], (
-          <div style={{ position: "relative" }}>
-            <button className="btn sm" onClick={() => setAdding(!adding)} aria-expanded={adding} aria-haspopup="menu"><Plus />{L("Adicionar região", "Add Region")}</button>
-            {adding && (
-              <div className="menu frosted right" role="menu" style={{ maxHeight: 300, overflow: "auto" }}>
-                {REGIONS.map(([k]) => (
-                  <button key={k} className="mi" role="menuitem" disabled={used.includes(k)} onClick={() => { setV({ ...v, regions: [...v.regions, { region: k, symptoms: [], notes: "" }] }); setOpen([...open, k]); setAdding(false); }}>
-                    <span className="chk">{used.includes(k) && <Check size={13} />}</span>{regionLabel(k, lang)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-        {v.regions.length === 0 && <p className="small muted" style={{ margin: "10px 0" }}>{L("Nenhuma região adicionada. Use “Adicionar região” para escolher onde dói.", "No regions yet. Use “Add Region” to choose where it hurts.")}</p>}
-        {v.regions.map((reg) => {
-          const isOpen = open.includes(reg.region);
-          return (
-            <div key={reg.region} className="region">
-              <div className="region-head">
-                <button className="iconbtn" aria-expanded={isOpen} aria-label={isOpen ? L("Recolher", "Collapse") : L("Expandir", "Expand")}
-                  onClick={() => setOpen(isOpen ? open.filter((x) => x !== reg.region) : [...open, reg.region])}>{isOpen ? <ChevronDown /> : <ChevronRight />}</button>
-                <span className="grow">{regionLabel(reg.region, lang)}</span>
-                {!isOpen && <span className="small muted">{reg.symptoms.map((s) => symptomLabel(s, lang)).join(", ") || L("Sem sintomas", "No symptoms")}</span>}
-                <button className="iconbtn" aria-label={L(`Remover ${regionLabel(reg.region, "pt").toLowerCase()}`, `Remove ${regionLabel(reg.region, "en").toLowerCase()}`)} onClick={() => setV({ ...v, regions: v.regions.filter((r) => r.region !== reg.region) })}><X /></button>
-              </div>
-              {isOpen && (
-                <div className="region-body">
-                  <div>
-                    <div className="small muted" style={{ marginBottom: 6, marginTop: 8 }}>{L("Sintomas", "Symptoms")}</div>
-                    <div className="chips">
-                      {SYMPTOMS.map(([s]) => (
-                        <button key={s} className="chip" aria-pressed={reg.symptoms.includes(s)}
-                          onClick={() => setRegion(reg.region, { symptoms: reg.symptoms.includes(s) ? reg.symptoms.filter((y) => y !== s) : [...reg.symptoms, s] })}>{symptomLabel(s, lang)}</button>
-                      ))}
-                    </div>
-                  </div>
-                  <Field label={L("Notas", "Notes")}><input className="input" value={reg.notes} onChange={(e) => setRegion(reg.region, { notes: e.target.value })} placeholder={L("Quando piora, quando alivia", "What makes it worse or better")} /></Field>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </section>
-      <section id="an-flags">
-        {head(sections[3], <span />)}
-        <div className="radio-row" style={{ margin: "10px 0 18px" }}>
-          {RED_FLAGS.map(([k, t]) => (
-            <label key={k} className="check"><input type="checkbox" checked={v.red_flags.includes(k)} onChange={(e) => setV({ ...v, red_flags: e.target.checked ? [...v.red_flags, k] : v.red_flags.filter((x) => x !== k) })} />{L(t[0], t[1])}</label>
-          ))}
-        </div>
-      </section>
-      <div className="an-bar" role="group" aria-label={L("Guardar a anamnese", "Save the anamnesis")}>
-        <span className="small muted grow" role="status">{dirty ? L("Alterações por guardar. Ficam guardadas aqui se mudar de página.", "Unsaved changes. They stay here if you switch pages.") : blank ? L("Preencha o que souber; pode completar depois.", "Fill in what you know; you can complete it later.") : savedBy}</span>
-        {(!blank || dirty) && <button className="btn" onClick={cancel} disabled={busy}>{L("Cancelar", "Cancel")}</button>}
-        <button className="btn pri" onClick={save} disabled={!dirty || busy}>{L("Guardar", "Save")}</button>
-      </div>
-      {err && <div className="err" role="alert">{err}</div>}
     </div>
   );
 }
@@ -632,6 +475,7 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
   useEffect(() => { const t = setTimeout(() => autosave(true), AUTOSAVE_MS); return () => clearTimeout(t); }, [tpl, blocks, text, aiUsed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => autosave(true), []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Owner: a plain-text draft (no titles, no SOAP) from what's filled in. Nothing is saved; Use puts it in Free notes. */
+  const localAi = useLocalStatus();
   const rewrite = async () => {
     setRw({ state: "working" });
     try { const r = await api<{ text: string }>("POST", "/ai/rewrite-note", { patient_id: pid, template: tname(tpl), blocks, text, lang }); setRw({ state: "done", result: r.text }); }
@@ -656,6 +500,8 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
       const id = await saveDraft();
       const r = await api<{ document_id: string | null }>("POST", `/notes/${id}/sign`);
       reset();
+      // A new summary for Hoje's up-next card, written in the background by this computer's model (8 Dec 2026).
+      if (canAi) void writeSummary(pid, lang);
       if (r.document_id) toast(L("Nota assinada e guardada em PDF no arquivo", "Note signed and saved as PDF in the archive"));
       else toast(L("Nota assinada. O PDF não foi guardado no arquivo do servidor.", "Note signed. The PDF couldn’t be saved in the server archive."),
         () => { api("POST", `/notes/${id}/pdf`).then(() => toast(L("PDF guardado no arquivo", "PDF saved in the archive"))).catch((e) => toast(isErr(e) ? e.message : String(e))); },
@@ -688,7 +534,11 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
           )}
         </div>
         <Field label={L("Notas livres", "Free notes")}>
-          <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={L("O que foi feito, como respondeu, plano para a próxima sessão", "What you did, how they responded, plan for next session")} />
+          {/* Dictation on this computer (Whisper large-v3, built into the app, 8 Dec 2026): the words are added to the text. */}
+          <div className="dictate-field">
+            <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={L("O que foi feito, como respondeu, plano para a próxima sessão", "What you did, how they responded, plan for next session")} />
+            {canAi && <DictateButton status={localAi} disabled={busy} onText={(t) => { const v = store.current.text; setText(v.trim() ? `${v.trimEnd()} ${t}` : t); }} />}
+          </div>
         </Field>
         <div className="note-bar">
           {canAi && <button className="btn ai" onClick={rewrite} disabled={busy || empty || rw.state === "working" || (!!ai.data && !ai.data.available)}><Sparkles />{L("Reescrever com IA", "Rewrite with AI")}</button>}
@@ -1076,10 +926,13 @@ function Documents({ f }: { f: PatientFile }) {
 }
 
 /** Packages and plans, what's owed and the payments of one patient (everyone; the server logs the read). */
-function Payments({ pid }: { pid: string }) {
+function Payments({ pid, patient, institution }: { pid: string; patient: PatientRec; institution?: boolean }) {
   const ctx = useApp();
-  const { L, lang, role, openSheet, toast, confirm } = ctx;
+  const { L, lang, role, openSheet, toast, confirm, openPatient } = ctx;
   const { data, error } = useApi<PatientMoney>(`/patients/${pid}/money`);
+  const { data: products } = useApi<Product[]>("/products");
+  const ownPrice = patient.price_product_id ? products?.find((x) => x.id === patient.price_product_id) : undefined;
+  const usual = products?.find((x) => x.kind === "visit" && x.visit_kind === "session" && x.active && x.is_default);
   if (error) return <Empty icon={<Receipt />} title={L("Não foi possível carregar os pagamentos", "Couldn’t load payments")} text={error} />;
   if (!data) return <div className="skel" style={{ height: 120 }} />;
   const live = data.plans.filter((x) => x.status === "active" || x.status === "paused");
@@ -1087,34 +940,45 @@ function Payments({ pid }: { pid: string }) {
   const planAct = (pl: Plan, status: Plan["status"], done: string) => api("PATCH", `/plans/${pl.id}`, { status }).then(() => toast(done)).catch((x) => toast(isErr(x) ? x.message : String(x)));
   const planMenu = (e: React.MouseEvent, pl: Plan) => openMenu(ctx, e, [
     { label: L("Mudar de plano…", "Change Plan…"), fn: () => openSheet(<ChangePlan plan={pl} />) },
+    ...(pl.kind === "pack" && pl.sessions ? [{ label: L("Em que sessão vai…", "Which Session This Is…"), fn: () => openSheet(<SessionCountSheet plan={pl} />) }] : []),
     "-" as const,
     ...(pl.kind === "monthly" && pl.status === "active" ? [{ label: L("Pausar este mês", "Pause This Month"), fn: () => planAct(pl, "paused", L("Plano em pausa", "Plan paused")) }] : []),
     ...(pl.status === "paused" ? [{ label: L("Retomar", "Resume"), fn: () => planAct(pl, "active", L("Plano retomado", "Plan resumed")) }] : []),
     { label: L("Terminar…", "End…"), fn: () => confirm({ title: L(`Terminar ${planName(pl, "pt")}?`, `End ${planName(pl, "en")}?`), text: pl.kind === "monthly" ? L("Deixa de ser cobrado a partir do próximo mês.", "It won’t be charged from next month.") : L("As sessões que restam deixam de poder ser usadas. Para passar para outro pacote sem as perder, use Mudar de plano.", "Any sessions left can no longer be used. To move to another package without losing them, use Change Plan."), action: L("Terminar", "End"), onConfirm: () => planAct(pl, "ended", L("Terminado", "Ended")) }) },
     ...(pl.used === 0 && pl.paid_cents === 0 ? ["-" as const, { label: L("Anular venda…", "Cancel Sale…"), danger: true, fn: () => confirm({ title: L("Anular esta venda?", "Cancel this sale?"), text: L("Use quando foi vendido por engano. Não fica nada em dívida.", "Use this when it was sold by mistake. Nothing will be owed."), action: L("Anular venda", "Cancel Sale"), destructive: true, onConfirm: () => planAct(pl, "cancelled", L("Venda anulada", "Sale cancelled")) }) }] : []),
   ]);
-  const payMenu = (e: React.MouseEvent, py: Payment) => openMenu(ctx, e, [
-    ...(py.invoice_file_id ? [{ label: L("Ver fatura", "View Invoice"), icon: <Eye />, fn: () => openSheet(<InvoiceViewer payment={py} />) }] : []),
-    { label: py.invoice_number ? L("Editar fatura…", "Edit Invoice…") : L("Registar fatura…", "Add Invoice…"), icon: <FileText />, fn: () => openSheet(<InvoiceSheet payment={py} />) },
-    ...(role === "owner" || (py.created_by === ctx.me.id && ymd(new Date(py.created_at)) === ymd(new Date())) ? ["-" as const, { label: L("Anular pagamento…", "Void Payment…"), danger: true, fn: () => openSheet(<VoidPayment payment={py} />) }] : []),
-  ]);
+  const payMenu = (e: React.MouseEvent, py: Payment) => { const items = paymentItems(ctx, py); if (items.length) openMenu(ctx, e, items); };
   const planLine = (pl: Plan) => pl.kind === "pack"
     ? L(`${pl.remaining} de ${pl.sessions} por usar${pl.expires_on ? ` · válido até ${fmtDate(pl.expires_on, lang)}` : ""}`, `${pl.remaining} of ${pl.sessions} left${pl.expires_on ? ` · valid until ${fmtDate(pl.expires_on, lang)}` : ""}`)
     : L(`${pl.used_month}${pl.sessions ? ` de ${pl.sessions}` : ""} este mês · ${eur(c2e(pl.price_cents), lang)}/mês`, `${pl.used_month}${pl.sessions ? ` of ${pl.sessions}` : ""} this month · ${eur(c2e(pl.price_cents), lang)}/month`);
   return (
     <>
       {/* Foco (3 Dec 2026): sections under green headings, no cards. */}
+      {data.billed_to && (
+        <div className="notices"><button className="notice info" onClick={() => openPatient(data.billed_to!.id)}><Building2 />
+          {data.billed_to.due_cents ? L(`As sessões são pagas por ${data.billed_to.name}: ${eur(c2e(data.billed_to.due_cents), lang)} em dívida por esta criança.`, `Sessions are paid by ${data.billed_to.name}: ${eur(c2e(data.billed_to.due_cents), lang)} owed for this child.`)
+            : L(`As sessões são pagas por ${data.billed_to.name}.`, `Sessions are paid by ${data.billed_to.name}.`)}
+          <span className="notice-act">{L("Abrir…", "Open…")}</span></button></div>
+      )}
+      {!(data.billed_to && !data.due_cents) && <>
       <div className="foco-h"><h2>{L("Em dívida", "Owed")}</h2><button className="linkbtn" onClick={() => openSheet(<RecordPayment patientId={pid} />)}>{L("Registar pagamento…", "Record Payment…")}</button></div>
       <div className={`pay-due num ${data.due_cents ? "owed" : ""}`}>{eur(c2e(data.due_cents), lang)}</div>
-      {data.owed.slice(0, 4).map((o) => <div key={owedKey(o)} className="small pay-owed"><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
-      {data.owed.length > 4 && <div className="small muted">{L(`e mais ${data.owed.length - 4}`, `and ${data.owed.length - 4} more`)}</div>}
+      {data.owed.slice(0, institution ? 200 : 4).map((o) => <div key={owedKey(o)} className="small pay-owed"><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
+      {!institution && data.owed.length > 4 && <div className="small muted">{L(`e mais ${data.owed.length - 4}`, `and ${data.owed.length - 4} more`)}</div>}
+      </>}
       <div className="foco-h"><h2>{L("Pacotes e planos", "Packages and plans")}</h2><button className="linkbtn" onClick={() => openSheet(live.length === 1 && live[0].patient_id === pid ? <ChangePlan plan={live[0]} /> : <SellPlan patientId={pid} />)}>{live.length === 1 && live[0].patient_id === pid ? <>{L("Mudar…", "Change…")}</> : L("Adicionar…", "Add…")}</button></div>
-          {live.length === 0 && <p className="small muted">{L("Sessão a sessão: cada sessão é paga à parte.", "Session by session: each one is paid on its own.")}</p>}
+          {live.length === 0 && <p className="small muted">{data.billed_to ? L(`Sem pacote. Quando ${data.billed_to.name} comprar um, esta criança também o usa.`, `No package. When ${data.billed_to.name} buys one, this child uses it too.`)
+            : <>{institution ? L("Sessão a sessão: cada sessão das crianças é paga à parte. Um pacote comprado aqui serve para todas.", "Session by session: each child’s session is paid on its own. A package bought here works for all of them.")
+              : L("Sessão a sessão: cada sessão é paga à parte", "Session by session: each one is paid on its own")}
+            {ownPrice ? ` · ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}` : usual ? ` · ${eur(c2e(usual.price_cents), lang)}` : ""}{institution ? "" : "."}{" "}
+            {!patient.anonymised_at && <button className="linkbtn" onClick={() => openSheet(<VisitPriceSheet patientId={pid} current={patient.price_product_id} name={patient.name} />)}>{L("Mudar preço…", "Change Price…")}</button>}</>}</p>}
+          {live.length > 0 && ownPrice && <p className="small muted">{L(`Sessões fora do pacote: ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}`, `Sessions outside the package: ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}`)}</p>}
           {live.map((pl) => (
             <div key={pl.id} className="pay-plan">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 500 }}>{planName(pl, lang)} {pl.status === "paused" && <Badge tone="warn">{planStatusLabel(pl.status, lang)}</Badge>}
                   {pl.patient_id !== pid && <Badge>{L(`de ${pl.patient_name}`, `${pl.patient_name}’s`)}</Badge>}</div>
+                {pl.kind === "pack" && pl.sessions && pl.patient_id === pid && (pl.remaining ?? 0) > 0 && <div className="small">{L(`Próxima sessão: ${pl.used + 1}.ª de ${pl.sessions}`, `Next session: ${pl.used + 1} of ${pl.sessions}`)} <button className="linkbtn" onClick={() => openSheet(<SessionCountSheet plan={pl} />)}>{L("Acertar…", "Adjust…")}</button></div>}
                 <div className="small muted">{planLine(pl)}{pl.shared_with_name && pl.patient_id === pid ? L(` · partilhado com ${pl.shared_with_name}`, ` · shared with ${pl.shared_with_name}`) : ""}</div>
                 {pl.kind === "pack" && pl.sessions && <div className="bar" style={{ marginTop: 6 }} role="img" aria-label={planLine(pl)}><i style={{ width: `${(pl.used / pl.sessions) * 100}%` }} /></div>}
                 {pl.kind === "pack" && pl.paid_cents < pl.price_cents && pl.patient_id === pid && <div className="small" style={{ color: "var(--warn)", marginTop: 4 }}>{L(`Pago ${eur(c2e(pl.paid_cents), lang)} de ${eur(c2e(pl.price_cents), lang)}`, `Paid ${eur(c2e(pl.paid_cents), lang)} of ${eur(c2e(pl.price_cents), lang)}`)}</div>}
@@ -1134,11 +998,122 @@ function Payments({ pid }: { pid: string }) {
               ? <button className="badge-btn" onClick={() => openSheet(<InvoiceViewer payment={py} />)} aria-label={L(`Ver fatura ${py.invoice_number}`, `View invoice ${py.invoice_number}`)}><Badge tone="ok"><FileText size={11} />{py.invoice_number}</Badge></button>
               : <Badge tone="ok">{py.invoice_number}</Badge>) : <Badge tone="warn">{L("Sem fatura", "Not invoiced")}</Badge>)}
             <span className="amt" style={{ width: 80, textAlign: "right" }}>{eur(c2e(py.amount_cents), lang)}</span>
-            {!py.voided_at ? <button className="btn icon sm more" aria-label={L(`Mais ações para ${py.description}`, `More actions for ${py.description}`)} onClick={(e) => payMenu(e, py)}><MoreHorizontal /></button> : <span style={{ width: 28 }} />}
+            {!py.voided_at || canFixPayment(ctx, py) ? <button className="btn icon sm more" aria-label={L(`Mais ações para ${py.description}`, `More actions for ${py.description}`)} onClick={(e) => payMenu(e, py)}><MoreHorizontal /></button> : <span style={{ width: 28 }} />}
           </div>
         ))}</div>
       )}
     </>
+  );
+}
+
+// ───────── institutions (8 Dec 2026) ─────────
+
+const InstAvatar = ({ size = "" }: { size?: "" | "md" }) => <span className={`avatar inst ${size}`} aria-hidden="true"><Building2 /></span>;
+const kidsLabel = (n: number, L: (pt: string, en: string) => string) => n === 0 ? L("Sem crianças", "No children") : n === 1 ? L("1 criança", "1 child") : L(`${n} crianças`, `${n} children`);
+
+/** An institution's file: a school or care home that sends several children. No clinical record of its own; its
+ *  children keep their own files (and notes). Views: Crianças, Pagamentos (everything owed for every child), Documentos. */
+function InstitutionFile({ f, back }: { f: PatientFile; back: JSX.Element }) {
+  const ctx = useApp();
+  const { L, lang, openSheet, openPatient, toast } = ctx;
+  const { data: ths } = useApi<Therapist[]>("/therapists");
+  const p = f.patient;
+  const [view, setView] = useState<"kids" | "pay" | "docs">("kids");
+  const members = f.members ?? [];
+  const own = (f.plans ?? []).filter((x) => x.patient_id === p.id);
+  const addChild = () => openSheet(<PatientDetails institutionId={p.id} onCreated={() => setView("kids")} />);
+  const linkChild = () => openSheet(<LinkChild inst={p.id} name={p.name} taken={new Set(members.map((m) => m.id))} />);
+  const unlink = (m: Member) => api("PATCH", `/patients/${m.id}`, { institution_id: null })
+    .then(() => toast(L(`${m.name} já não está ligado(a) a ${p.name}`, `${m.name} is no longer linked to ${p.name}`), () => { api("PATCH", `/patients/${m.id}`, { institution_id: p.id }).catch(() => {}); }, L("Desfazer", "Undo")))
+    .catch((x) => toast(isErr(x) ? x.message : String(x)));
+  const rowMenu = (e: React.MouseEvent, m: Member) => openMenu(ctx, e, [
+    { label: L("Abrir ficha", "Open File"), fn: () => openPatient(m.id) },
+    { label: L("Nova marcação…", "New Appointment…"), fn: () => openSheet(<NewAppointment patientId={m.id} prescriptions={[]} />) },
+    "-" as const,
+    { label: L("Desligar da instituição", "Unlink From Institution"), fn: () => unlink(m) },
+  ]);
+  const views: ["kids" | "pay" | "docs", string][] = [["kids", L("Crianças", "Children")], ["pay", L("Pagamentos", "Payments")], ["docs", L("Documentos", "Documents")]];
+  return (
+    <Layout label={L("Utentes", "Patients")}>
+      <Toolbar
+        center={<div className="seg" role="tablist" aria-label={L("Ficha da instituição", "Institution file")}>
+          {views.map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} aria-pressed={view === k} onClick={() => setView(k)}>{t}</button>)}
+        </div>}
+        actions={<>
+          <PatientActions f={f} />
+          <button className="btn pri" disabled={!!p.anonymised_at} onClick={addChild}><UserPlus />{L("Adicionar criança…", "Add Child…")}</button>
+        </>}
+      />
+      <div className="wrap foco pfile">
+        <div className="crumb">{back}</div>
+        <div className="pf-head">
+          <InstAvatar size="md" />
+          <div className="pf-id">
+            <h1>{p.name}</h1>
+            <p className="foco-sub">{[L("Instituição", "Institution"), `n.º ${p.number}`, kidsLabel(members.filter((m) => m.active).length, L), p.phone || null].filter(Boolean).join(" · ")}</p>
+          </div>
+        </div>
+        <dl className="meta-line">
+          {p.guardian_name && <div><dt>{L("Contacto", "Contact")}</dt><dd>{p.guardian_name}{p.guardian_phone ? `, ${p.guardian_phone}` : ""}</dd></div>}
+          {p.email && <div><dt>Email</dt><dd>{p.email}</dd></div>}
+          <div><dt>NIF</dt><dd>{p.nif || "—"}</dd></div>
+          {f.plans && (
+            <div><dt>{L("Plano", "Plan")}</dt><dd>{own.length ? planShort(own[0], lang, L) : L("Sessão a sessão", "Session by session")}
+              {!p.anonymised_at && <button className="linkbtn" onClick={() => openSheet(own.length === 1 ? <ChangePlan plan={own[0]} /> : <SellPlan patientId={p.id} />)}>{own.length === 1 ? L("Mudar…", "Change…") : own.length ? L("Adicionar…", "Add…") : L("Escolher…", "Choose…")}</button>}</dd></div>
+          )}
+          {p.address && <div><dt>{L("Morada", "Address")}</dt><dd>{p.address}</dd></div>}
+        </dl>
+        {p.admin_note && <p className="small muted" style={{ margin: "-6px 0 14px" }}>{p.admin_note}</p>}
+        {view === "kids" && (members.length === 0 ? (
+          <Empty icon={<Users />} title={L("Ainda sem crianças", "No children yet")}
+            text={L("Adicione as crianças que a instituição traz. Cada uma tem a sua ficha, com as suas notas e marcações, e as sessões ficam a cargo da instituição.", "Add the children the institution brings. Each one has their own file, with their own notes and appointments, and the sessions are billed to the institution.")}
+            action={<div style={{ display: "flex", gap: 8, justifyContent: "center" }}><button className="btn pri" onClick={addChild}><UserPlus />{L("Adicionar criança…", "Add Child…")}</button><button className="btn" onClick={linkChild}><Link2 />{L("Ligar utente existente…", "Link Existing Patient…")}</button></div>} />
+        ) : (
+          <>
+            <div className="foco-h"><h2>{L("Crianças", "Children")}</h2><button className="linkbtn" onClick={linkChild}>{L("Ligar utente existente…", "Link Existing Patient…")}</button></div>
+            <div className="rows plist">
+              {members.map((m) => {
+                const yrs = age(m.birth_date);
+                return (
+                  <div key={m.id} className="row" style={m.active ? undefined : { opacity: .6 }}>
+                    <button className="row-main" onClick={() => openPatient(m.id)}>
+                      <Avatar name={m.name} color={toneFor(ths, m.therapist_id)} />
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{m.name}</span>
+                        <span className="s" style={{ display: "block" }}>{[`n.º ${m.number}`, yrs != null ? L(`${yrs} anos`, `${yrs} years`) : null, m.therapist_name, m.bill_to_institution ? null : L("paga a família", "family pays"), m.active ? null : L("inativo", "inactive")].filter(Boolean).join(" · ")}</span></span>
+                      <span className="nx s">{m.next_at ? <span title={L("Próxima marcação", "Next appointment")}><CalendarClock size={12} aria-hidden="true" className="nx-ic" /><span className="sr-only">{L("Próxima marcação: ", "Next appointment: ")}</span>{relWhen(m.next_at, lang)}</span> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
+                    </button>
+                    <button className="btn icon sm more" aria-label={L(`Mais ações para ${m.name}`, `More actions for ${m.name}`)} onClick={(e) => rowMenu(e, m)}><MoreHorizontal /></button>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="small muted" style={{ marginTop: 10 }}>{L("As notas e a anamnese ficam na ficha de cada criança. A instituição só vê o que deve.", "Notes and anamnesis stay on each child’s file. The institution’s file only shows what it owes.")}</p>
+          </>
+        ))}
+        {view === "pay" && <Payments pid={p.id} patient={p} institution />}
+        {view === "docs" && <section aria-label={L("Documentos", "Documents")}><Documents f={f} /></section>}
+      </div>
+    </Layout>
+  );
+}
+
+/** Link a patient who already has a file to an institution. */
+function LinkChild({ inst, name, taken }: { inst: string; name: string; taken: Set<string> }) {
+  const { L, toast } = useApp();
+  const [pid, setPid] = useState("");
+  const [bill, setBill] = useState(true);
+  return (
+    <Sheet title={L("Ligar utente existente", "Link Existing Patient")} sub={L(`Para crianças que já têm ficha e vêm com ${name}.`, `For children who already have a file and come with ${name}.`)}
+      action={L("Ligar", "Link")} disabled={!pid}
+      onAction={async () => { await api("PATCH", `/patients/${pid}`, { institution_id: inst, bill_to_institution: bill }); toast(L("Ligado à instituição", "Linked to the institution")); }}>
+      <Field label={L("Utente", "Patient")}><PatientPicker value={pid} label={L("Utente", "Patient")} kind="person" exclude={taken} autoFocus onChange={(p) => setPid(p?.id ?? "")} /></Field>
+      <Field label={L("Quem paga as sessões", "Who pays for sessions")}>
+        <select className="input" value={bill ? "inst" : "self"} onChange={(e) => setBill(e.target.value === "inst")}>
+          <option value="inst">{name}</option>
+          <option value="self">{L("A família ou o próprio", "The family or the patient")}</option>
+        </select>
+      </Field>
+    </Sheet>
   );
 }
 
