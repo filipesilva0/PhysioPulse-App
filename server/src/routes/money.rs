@@ -206,7 +206,9 @@ pub async fn delete_product(State(s): State<AppState>, a: Auth, Path(id): Path<U
 /// `$6` this appointment (left out of the counts), `$7` time zone.
 const PICK_PLAN: &str = "
     SELECT pp.id FROM patient_plans pp
-    WHERE (pp.patient_id = $1 OR pp.shared_with = $1) AND pp.applies_to = $2 AND pp.status = 'active'
+    WHERE (pp.patient_id = $1 OR pp.shared_with = $1
+           OR pp.patient_id = (SELECT c.institution_id FROM patients c WHERE c.id = $1 AND c.bill_to_institution))
+      AND pp.applies_to = $2 AND pp.status = 'active'
       AND pp.starts_on <= $3::date AND (pp.expires_on IS NULL OR pp.expires_on >= $3::date)
       AND ($4 <> 'assessment' OR (pp.includes_assessment AND NOT EXISTS (
             SELECT 1 FROM appointments x WHERE x.plan_id = pp.id AND x.kind = 'assessment' AND x.status = 'done' AND x.id <> $6)))
@@ -219,8 +221,9 @@ const PICK_PLAN: &str = "
           + (SELECT count(*) FROM class_attendees ca JOIN appointments ap ON ap.id = ca.appointment_id
              WHERE ca.plan_id = pp.id AND ca.attended AND (ca.appointment_id, ca.patient_id) IS DISTINCT FROM ($6, $1)
                AND (pp.kind = 'pack' OR to_char(ap.starts_at AT TIME ZONE $7, 'YYYY-MM') = to_char($3::date, 'YYYY-MM')))))
-    -- Monthly plans first (their credits lapse at the end of the month), then the package that expires soonest.
-    ORDER BY (pp.kind = 'monthly') DESC, pp.expires_on NULLS LAST, pp.starts_on, pp.created_at LIMIT 1";
+    -- The person's own plans before their institution's; monthly plans first (their credits lapse at the end of
+    -- the month), then the package that expires soonest.
+    ORDER BY (pp.patient_id = $1 OR pp.shared_with = $1) DESC, (pp.kind = 'monthly') DESC, pp.expires_on NULLS LAST, pp.starts_on, pp.created_at LIMIT 1";
 
 async fn pick_plan(tx: &mut Transaction<'_, Postgres>, patient: Uuid, applies: &str, day: &str, kind: &str, plan: Option<Uuid>, appt: Uuid) -> ApiResult<Option<Uuid>> {
     Ok(sqlx::query_scalar(PICK_PLAN)
@@ -233,7 +236,10 @@ async fn pick_plan(tx: &mut Transaction<'_, Postgres>, patient: Uuid, applies: &
 async fn visit_price(tx: &mut Transaction<'_, Postgres>, kind: &str, patient: Uuid) -> ApiResult<Option<i32>> {
     Ok(sqlx::query_scalar(
         "SELECT pr.price_cents FROM products pr WHERE pr.kind = 'visit' AND pr.active AND pr.visit_kind = $1
-           AND (pr.is_default OR pr.id = (SELECT price_product_id FROM patients WHERE id = $2))
+           AND (pr.is_default OR pr.id = (
+                -- The patient's own price; a child whose institution pays without one uses the institution's.
+                SELECT COALESCE(c.price_product_id, CASE WHEN c.bill_to_institution THEN i.price_product_id END)
+                  FROM patients c LEFT JOIN patients i ON i.id = c.institution_id WHERE c.id = $2))
          ORDER BY pr.is_default LIMIT 1")
         .bind(kind).bind(patient).fetch_optional(&mut **tx).await?)
 }
@@ -299,10 +305,11 @@ pub async fn on_attended(tx: &mut Transaction<'_, Postgres>, appt: Uuid, patient
 // ───────── what's owed ─────────
 
 /// Every unpaid item: done visits with a charge, packages not fully paid, monthly plan months not paid.
-/// `$1` one patient or null for everyone, `$2` time zone.
+/// `$1` one patient or null for everyone, `$2` time zone. `patient_*` is who owes it: a child's visits are owed by
+/// their institution when it pays for them (8 Dec 2026), and then `child_id`/`child_name` say whose visit it was.
 const OWED_SQL: &str = "
     WITH paid_ap AS (
-        SELECT appointment_id, patient_id, sum(amount_cents) AS s FROM payments
+        SELECT appointment_id, COALESCE(for_patient_id, patient_id) AS patient_id, sum(amount_cents) AS s FROM payments
         WHERE voided_at IS NULL AND appointment_id IS NOT NULL GROUP BY 1, 2),
     cur AS (SELECT date_trunc('month', now() AT TIME ZONE $2)::date AS cm),
     items AS (
@@ -329,11 +336,13 @@ const OWED_SQL: &str = "
                                            LEAST(COALESCE(date_trunc('month', pp.ended_on)::date, cur.cm), cur.cm), interval '1 month') AS g(mo)
         WHERE pp.kind = 'monthly' AND pp.status <> 'cancelled' AND NOT (g.mo::date = ANY(pp.skipped_months))
           AND NOT (pp.status = 'paused' AND g.mo::date = cur.cm))
-    SELECT COALESCE(json_agg(json_build_object('type', i.type, 'patient_id', i.patient_id, 'patient_name', p.name, 'patient_number', p.number,
+    SELECT COALESCE(json_agg(json_build_object('type', i.type, 'patient_id', p.id, 'patient_name', p.name, 'patient_number', p.number,
+               'child_id', CASE WHEN p.id <> c.id THEN c.id END, 'child_name', CASE WHEN p.id <> c.id THEN c.name END,
                'appointment_id', i.appointment_id, 'plan_id', i.plan_id, 'month', i.month, 'day', i.day, 'what', i.what,
                'name_pt', i.name_pt, 'name_en', i.name_en, 'price_cents', i.price_cents, 'due_cents', i.due_cents) ORDER BY i.day, p.name), '[]')
-    FROM items i JOIN patients p ON p.id = i.patient_id
-    WHERE i.due_cents > 0 AND ($1::uuid IS NULL OR i.patient_id = $1)";
+    FROM items i JOIN patients c ON c.id = i.patient_id
+    JOIN patients p ON p.id = CASE WHEN i.type = 'appointment' AND c.institution_id IS NOT NULL AND c.bill_to_institution THEN c.institution_id ELSE c.id END
+    WHERE i.due_cents > 0 AND ($1::uuid IS NULL OR p.id = $1)";
 
 pub(crate) async fn owed(s: &AppState, patient: Option<Uuid>) -> ApiResult<Value> {
     let (v,): (Value,) = sqlx::query_as(OWED_SQL).bind(patient).bind(tz()).fetch_one(&s.pool).await?;
@@ -373,11 +382,13 @@ pub(crate) const PLANS_SQL: &str = "
               UNION ALL
               SELECT (ap.starts_at AT TIME ZONE $2)::date FROM class_attendees ca JOIN appointments ap ON ap.id = ca.appointment_id
               WHERE ca.plan_id = pp.id AND ca.attended) z) u
-      WHERE ($1::uuid IS NULL OR pp.patient_id = $1 OR pp.shared_with = $1)) x";
+      WHERE ($1::uuid IS NULL OR pp.patient_id = $1 OR pp.shared_with = $1
+             OR pp.patient_id = (SELECT c.institution_id FROM patients c WHERE c.id = $1 AND c.bill_to_institution))) x";
 
 const PAYMENT_JSON: &str = "json_build_object('id', py.id, 'number', py.number, 'received_on', py.received_on, 'patient_id', py.patient_id,
       'patient_name', p.name, 'patient_number', p.number, 'patient_nif', p.nif, 'amount_cents', py.amount_cents, 'method', py.method,
-      'description', py.description, 'appointment_id', py.appointment_id, 'plan_id', py.plan_id, 'covers_month', py.covers_month,
+      'description', py.description, 'for_patient_id', py.for_patient_id, 'for_patient_name', (SELECT fp.name FROM patients fp WHERE fp.id = py.for_patient_id),
+      'appointment_id', py.appointment_id, 'plan_id', py.plan_id, 'covers_month', py.covers_month,
       'invoice_number', py.invoice_number, 'invoice_file_id', py.invoice_file_id, 'invoiced_at', py.invoiced_at, 'note', py.note,
       'created_by', py.created_by, 'created_by_name', st.name, 'created_at', py.created_at, 'voided_at', py.voided_at, 'void_reason', py.void_reason)";
 
@@ -393,8 +404,20 @@ pub async fn patient_money(State(s): State<AppState>, a: Auth, Path(pid): Path<U
          WHERE py.patient_id = $1")).bind(pid).fetch_one(&s.pool).await?;
     let owed = owed(&s, Some(pid)).await?;
     let due: i64 = owed.as_array().map(|v| v.iter().filter_map(|x| x["due_cents"].as_i64()).sum()).unwrap_or(0);
+    // A child whose institution pays: what the institution owes for this child's visits (shown on the child's tab).
+    let inst: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT i.id, i.name FROM patients c JOIN patients i ON i.id = c.institution_id WHERE c.id = $1 AND c.bill_to_institution")
+        .bind(pid).fetch_optional(&s.pool).await?;
+    let billed_to = match inst {
+        None => Value::Null,
+        Some((iid, name)) => {
+            let all = super::money::owed(&s, Some(iid)).await?;
+            let mine: i64 = all.as_array().map(|v| v.iter().filter(|x| x["child_id"].as_str() == Some(&pid.to_string())).filter_map(|x| x["due_cents"].as_i64()).sum()).unwrap_or(0);
+            json!({ "id": iid, "name": name, "due_cents": mine })
+        }
+    };
     auth::log(&s.pool, Some(a.staff.id), "patient.viewed", subject(pid), &a.device, "money").await;
-    Ok(Json(json!({ "plans": plans, "payments": payments, "owed": owed, "due_cents": due })))
+    Ok(Json(json!({ "plans": plans, "payments": payments, "owed": owed, "due_cents": due, "billed_to": billed_to })))
 }
 
 #[derive(Deserialize)]
@@ -428,18 +451,19 @@ pub async fn sell_plan(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>
         sqlx::query("UPDATE patient_plans SET prior_used = $2 WHERE id = $1").bind(id).bind(r.prior_used as i32).execute(&mut *tx).await?;
     }
     // Backdated sale: unpaid done visits since the start date use the new credits (oldest first).
-    let past: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT ap.id FROM appointments ap, patient_plans pp
-         WHERE pp.id = $2 AND ap.patient_id = $1 AND ap.status = 'done' AND ap.plan_id IS NULL AND ap.charge_cents > 0 AND NOT ap.charge_waived
+    let past: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT ap.id, ap.patient_id FROM appointments ap, patient_plans pp
+         WHERE pp.id = $2 AND (ap.patient_id = $1 OR ap.patient_id IN (SELECT c.id FROM patients c WHERE c.institution_id = $1 AND c.bill_to_institution))
+           AND ap.status = 'done' AND ap.plan_id IS NULL AND ap.charge_cents > 0 AND NOT ap.charge_waived
            AND ap.kind IN ('session', 'assessment') AND (ap.starts_at AT TIME ZONE $3)::date >= pp.starts_on
            AND NOT EXISTS (SELECT 1 FROM payments py WHERE py.appointment_id = ap.id AND py.voided_at IS NULL)
          ORDER BY ap.starts_at")
         .bind(pid).bind(id).bind(tz()).fetch_all(&mut *tx).await?;
     let mut attached = 0;
-    for (ap,) in past {
+    for (ap, who) in past {
         let (kind, day): (String, String) = sqlx::query_as("SELECT kind, ((starts_at AT TIME ZONE $2)::date)::text FROM appointments WHERE id = $1")
             .bind(ap).bind(tz()).fetch_one(&mut *tx).await?;
-        if pick_plan(&mut tx, pid, "session", &day, &kind, Some(id), ap).await?.is_some() {
+        if pick_plan(&mut tx, who, "session", &day, &kind, Some(id), ap).await?.is_some() {
             sqlx::query("UPDATE appointments SET plan_id = $2, charge_cents = NULL WHERE id = $1").bind(ap).bind(id).execute(&mut *tx).await?;
             attached += 1;
         }
@@ -604,7 +628,11 @@ pub async fn update_plan(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid
 // ───────── payments ─────────
 
 #[derive(Deserialize)]
-pub struct PayItem { amount_cents: i64, #[serde(default)] description: String, appointment_id: Option<Uuid>, plan_id: Option<Uuid>, covers_month: Option<String> }
+pub struct PayItem {
+    amount_cents: i64, #[serde(default)] description: String, appointment_id: Option<Uuid>, plan_id: Option<Uuid>, covers_month: Option<String>,
+    /// An institution paying for one of its children's visits: the child (the payment's `patient_id` is the institution).
+    #[serde(default)] for_patient_id: Option<Uuid>,
+}
 
 #[derive(Deserialize)]
 pub struct NewPayment {
@@ -647,15 +675,28 @@ pub async fn record_payment(State(s): State<AppState>, a: Auth, Json(r): Json<Ne
         }
         let mut description = it.description.trim().to_string();
         let mut covers: Option<String> = None;
+        let mut for_patient: Option<Uuid> = None;
         if let Some(ap) = it.appointment_id {
             let pid = r.patient_id.ok_or(AppError::BadRequest("Choose the patient."))?;
+            // Whose visit it was: the payer's own, or (an institution paying) one of its children's.
+            let who = it.for_patient_id.filter(|c| *c != pid).unwrap_or(pid);
+            let mut child_name = None;
+            if who != pid {
+                let child: Option<(String,)> = sqlx::query_as("SELECT name FROM patients WHERE id = $1 AND institution_id = $2 AND bill_to_institution")
+                    .bind(who).bind(pid).fetch_optional(&mut *tx).await?;
+                child_name = Some(child.ok_or(AppError::BadRequest("That appointment isn’t this patient’s."))?.0);
+                for_patient = Some(who);
+            }
             let row: Option<(String, String)> = sqlx::query_as(
                 "SELECT kind, to_char(starts_at AT TIME ZONE $3, 'DD/MM/YYYY') FROM appointments
                  WHERE id = $1 AND (patient_id = $2 OR EXISTS (SELECT 1 FROM class_attendees WHERE appointment_id = $1 AND patient_id = $2))")
-                .bind(ap).bind(pid).bind(tz()).fetch_optional(&mut *tx).await?;
+                .bind(ap).bind(who).bind(tz()).fetch_optional(&mut *tx).await?;
             let (kind, date) = row.ok_or(AppError::BadRequest("That appointment isn’t this patient’s."))?;
             if description.is_empty() {
-                description = format!("{} {date}", kind_pt(&kind));
+                description = match child_name {
+                    Some(n) => format!("{} {date} — {n}", kind_pt(&kind)),
+                    None => format!("{} {date}", kind_pt(&kind)),
+                };
             }
         }
         if let Some(pl) = it.plan_id {
@@ -685,10 +726,10 @@ pub async fn record_payment(State(s): State<AppState>, a: Auth, Json(r): Json<Ne
         }
         let (id, number): (Uuid, i32) = sqlx::query_as(
             "INSERT INTO payments (id, received_on, patient_id, amount_cents, method, description, appointment_id, plan_id, covers_month,
-                                   invoice_number, invoiced_at, note, created_by)
-             VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9::date, $10, CASE WHEN $10 <> '' THEN now() END, $11, $12) RETURNING id, number")
+                                   invoice_number, invoiced_at, note, created_by, for_patient_id)
+             VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9::date, $10, CASE WHEN $10 <> '' THEN now() END, $11, $12, $13) RETURNING id, number")
             .bind(Uuid::new_v4()).bind(&day).bind(r.patient_id).bind(it.amount_cents as i32).bind(&r.method).bind(&description)
-            .bind(it.appointment_id).bind(it.plan_id).bind(covers).bind(r.invoice_number.trim()).bind(r.note.trim()).bind(a.staff.id)
+            .bind(it.appointment_id).bind(it.plan_id).bind(covers).bind(r.invoice_number.trim()).bind(r.note.trim()).bind(a.staff.id).bind(for_patient)
             .fetch_one(&mut *tx).await?;
         ids.push(id);
         numbers.push(number);

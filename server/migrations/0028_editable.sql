@@ -16,10 +16,11 @@ BEGIN
         IF month_is_closed(NEW.received_on) THEN RAISE EXCEPTION 'month closed'; END IF;
         RETURN NEW;
     END IF;
-    -- The appointment or plan it pointed to was deleted (ON DELETE SET NULL): always allowed.
-    IF (to_jsonb(NEW) - 'appointment_id' - 'plan_id' - 'invoice_file_id') = (to_jsonb(OLD) - 'appointment_id' - 'plan_id' - 'invoice_file_id')
+    -- The appointment, plan or child (0027) it pointed to was deleted (ON DELETE SET NULL): always allowed.
+    IF (to_jsonb(NEW) - 'appointment_id' - 'plan_id' - 'invoice_file_id' - 'for_patient_id') = (to_jsonb(OLD) - 'appointment_id' - 'plan_id' - 'invoice_file_id' - 'for_patient_id')
        AND (NEW.appointment_id IS NULL OR NEW.appointment_id = OLD.appointment_id)
        AND (NEW.plan_id IS NULL OR NEW.plan_id = OLD.plan_id)
+       AND (NEW.for_patient_id IS NULL OR NEW.for_patient_id = OLD.for_patient_id)
        AND (NEW.invoice_file_id IS NULL OR NEW.invoice_file_id IS NOT DISTINCT FROM OLD.invoice_file_id) THEN
         RETURN NEW;
     END IF;

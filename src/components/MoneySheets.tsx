@@ -93,11 +93,11 @@ export function RecordPayment({ patientId, appointmentId }: { patientId?: string
   useEffect(() => { setPicked({}); setOther({ on: !pid, text: "", amount: "" }); }, [pid]);
 
   const items = useMemo(() => {
-    const out: { amount_cents: number | null; appointment_id?: string; plan_id?: string; covers_month?: string; description?: string }[] = [];
+    const out: { amount_cents: number | null; appointment_id?: string; plan_id?: string; covers_month?: string; description?: string; for_patient_id?: string }[] = [];
     for (const o of money?.owed ?? []) {
       const v = picked[owedKey(o)];
       if (v === undefined) continue;
-      out.push({ amount_cents: parseEuros(v), appointment_id: o.appointment_id ?? undefined, plan_id: o.plan_id ?? undefined, covers_month: o.month ?? undefined });
+      out.push({ amount_cents: parseEuros(v), appointment_id: o.appointment_id ?? undefined, plan_id: o.plan_id ?? undefined, covers_month: o.month ?? undefined, for_patient_id: o.child_id ?? undefined });
     }
     if (other.on) out.push({ amount_cents: parseEuros(other.amount), description: other.text.trim() });
     return out;

@@ -29,6 +29,8 @@ export interface Payment {
   id: string; number: number; received_on: string; patient_id: string | null; patient_name: string | null; patient_number: number | null;
   amount_cents: number; method: Method; description: string; appointment_id: string | null; plan_id: string | null; covers_month: string | null;
   invoice_number: string; invoice_file_id: string | null; invoiced_at: string | null; note: string;
+  /** Paid by an institution for this child's visit. */
+  for_patient_id?: string | null; for_patient_name?: string | null;
   created_by: string | null; created_by_name: string | null; created_at: string; voided_at: string | null; void_reason: string;
 }
 
@@ -36,9 +38,15 @@ export interface Owed {
   type: "appointment" | "plan" | "month"; patient_id: string; patient_name: string; patient_number: number;
   appointment_id: string | null; plan_id: string | null; month: string | null; day: string; what: string;
   name_pt: string | null; name_en: string | null; price_cents: number; due_cents: number;
+  /** Owed by an institution for one of its children's visits: `patient_*` is the institution, this is the child. */
+  child_id?: string | null; child_name?: string | null;
 }
 
-export interface PatientMoney { plans: Plan[]; payments: Payment[]; owed: Owed[]; due_cents: number }
+export interface PatientMoney {
+  plans: Plan[]; payments: Payment[]; owed: Owed[]; due_cents: number;
+  /** A child whose institution pays: the institution, and what it owes for this child's visits. */
+  billed_to?: { id: string; name: string; due_cents: number } | null;
+}
 
 export interface Totals {
   revenue_cents: number; expenses_cents: number; salaries_cents: number; result_cents: number; payments: number;
@@ -124,7 +132,7 @@ const VISIT: Record<string, T2> = { session: ["Sessão", "Session"], assessment:
 /** What an owed item is, in words: "Sessão, 3 nov." / "Pacote de 5" / "Acompanhamento, 4 por mês — novembro de 2026". */
 export const owedLabel = (o: Owed, lang: Lang) => {
   const day = new Intl.DateTimeFormat(lang === "pt" ? "pt-PT" : "en-GB", { day: "numeric", month: "short" }).format(new Date(o.day + "T12:00:00"));
-  if (o.type === "appointment") return `${o.what === "class" && o.name_pt ? o.name_pt : pick(VISIT[o.what] ?? ["Marcação", "Appointment"], lang)}, ${day}`;
+  if (o.type === "appointment") return `${o.what === "class" && o.name_pt ? o.name_pt : pick(VISIT[o.what] ?? ["Marcação", "Appointment"], lang)}, ${day}${o.child_name ? ` — ${o.child_name}` : ""}`;
   if (o.type === "month" && o.month) return `${planName(o, lang)} — ${monthLabel(o.month.slice(0, 7), lang)}`;
   return planName(o, lang);
 };

@@ -6,7 +6,7 @@ import { fileToBase64, productName, type Product } from "../lib/money";
 import { NextSessionField, PlanSelect, productDetail } from "./MoneySheets";
 import {
   useApi, ymd, hm, pad, fmtDate, addDays, age, weekdayShort, BLOCK_LABELS, TEST_LIBRARY, testName, kindLabel, DOC_ACCEPT,
-  type Appointment, type ApptKind, type BookingRequest, type Overlap, type PatientRec, type PatientRow, type Prescription, type Therapist,
+  type Appointment, type ApptKind, type BookingRequest, type Overlap, type PatientKind, type PatientRec, type PatientRow, type Prescription, type Therapist,
 } from "../lib/data";
 import { Field, Seg, Sheet, Badge, DateInput, TimeInput } from "./ui";
 import { PatientPicker } from "./PatientPicker";
@@ -118,7 +118,7 @@ export function NewAppointment({ patientId, prescriptions, date, request, therap
         </div>
       ) : (
         <Field label={L("Utente", "Patient")}>
-          <PatientPicker value={pid} label={L("Utente", "Patient")} autoFocus={!pid} onLoad={setProw}
+          <PatientPicker value={pid} label={L("Utente", "Patient")} kind="person" autoFocus={!pid} onLoad={setProw}
             onChange={(p) => { setPid(p?.id ?? ""); setProw(p); if (p?.therapist_id && !therapistId) setTh(p.therapist_id); }} />
         </Field>
       )}
@@ -265,10 +265,18 @@ export function CancelAppointment({ appt }: { appt: Appointment }) {
   );
 }
 
-/** Register a patient (everyone), or change their details (pass `patient`). */
-export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; onCreated?: (id: string) => void }) {
+/** Register a patient or an institution (everyone), or change their details (pass `patient`). `kind` and
+ *  `institutionId` start a new file as an institution, or as a child of one (Adicionar criança…). */
+export function PatientDetails({ patient, onCreated, kind: kind0, institutionId }: {
+  patient?: PatientRec; onCreated?: (id: string) => void; kind?: PatientKind; institutionId?: string;
+}) {
   const { L, lang, toast, openPatient, closeSheet } = useApp();
   const { data: ths } = useApi<Therapist[]>("/therapists");
+  // Institutions (8 Dec 2026): a school or care home that sends several children; each child keeps their own file.
+  const [kind, setKind] = useState<PatientKind>(patient?.kind ?? kind0 ?? "person");
+  const inst = kind === "institution";
+  const { data: insts } = useApi<PatientRow[]>(inst ? null : "/patients?kind=institution&limit=500");
+  const [bill, setBill] = useState(patient?.bill_to_institution ?? true);
   // New patients can start on a package or monthly plan straight away (owner request, 3 Dec 2026). No payment here:
   // money is recorded when it's received.
   const { data: products } = useApi<Product[]>(patient ? null : "/products");
@@ -282,21 +290,26 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
     name: patient?.name ?? "", birth_date: patient?.birth_date ?? "", sex: patient?.sex ?? "", phone: patient?.phone ?? "", email: patient?.email ?? "",
     nif: patient?.nif ?? "", sns_number: patient?.sns_number ?? "", address: patient?.address ?? "", guardian_name: patient?.guardian_name ?? "",
     guardian_phone: patient?.guardian_phone ?? "", lang: patient?.lang ?? "pt", reminders: patient?.reminders ?? "sms", therapist_id: patient?.therapist_id ?? "", admin_note: patient?.admin_note ?? "",
+    institution_id: patient?.institution_id ?? institutionId ?? "",
   });
+  /** What this kind of file keeps: an institution has no birth date, sex, SNS number, therapist or institution. */
+  const PERSON_ONLY = ["birth_date", "sex", "sns_number", "therapist_id", "institution_id"];
+  const fields = () => Object.fromEntries(Object.entries(f).filter(([k]) => !inst || !PERSON_ONLY.includes(k)));
+  const instName = insts?.find((x) => x.id === f.institution_id)?.name;
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const blur = (k: string) => () => setTouched((t) => ({ ...t, [k]: true }));
   // Under 18 on the day (the old year subtraction asked 18-year-olds for a guardian).
   const years = age(f.birth_date || null);
-  const minor = years !== null && years < 18;
+  const minor = !inst && years !== null && years < 18;
   // Inline checks that say how to fix it (audit M11); the server checks the NIF too.
   const bad: Record<string, string> = {
-    name: !f.name.trim() ? L("Escreva o nome do utente.", "Enter the patient’s name.") : "",
+    name: !f.name.trim() ? inst ? L("Escreva o nome da instituição.", "Enter the institution’s name.") : L("Escreva o nome do utente.", "Enter the patient’s name.") : "",
     nif: !patientNifOk(f.nif) ? L("Confirme os 9 dígitos. Se for estrangeiro, comece pelo código do país (ES…).", "Check the 9 digits. For a foreign number, start with its country code (ES…).") : "",
     phone: f.phone.trim() && !phoneOk(f.phone) ? L("Escreva um número com pelo menos 9 dígitos, como 912 345 678.", "Write a number with at least 9 digits, like 912 345 678.") : "",
     guardian_phone: f.guardian_phone.trim() && !phoneOk(f.guardian_phone) ? L("Escreva um número com pelo menos 9 dígitos.", "Write a number with at least 9 digits.") : "",
     email: f.email.trim() && !emailOk(f.email) ? L("Escreva um email como maria@exemplo.pt.", "Write an email like maria@example.com.") : "",
-    birth_date: f.birth_date && f.birth_date > ymd(new Date()) ? L("A data de nascimento não pode ser no futuro.", "The date of birth can’t be in the future.") : "",
+    birth_date: !inst && f.birth_date && f.birth_date > ymd(new Date()) ? L("A data de nascimento não pode ser no futuro.", "The date of birth can’t be in the future.") : "",
   };
   const err = (k: string) => (touched[k] ? bad[k] || undefined : undefined);
   const invalid = Object.values(bad).some(Boolean);
@@ -306,7 +319,7 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
     const qs = new URLSearchParams();
     if (f.nif.trim() && patientNifOk(f.nif)) qs.set("nif", f.nif.trim());
     if (phoneOk(f.phone)) qs.set("phone", f.phone.trim());
-    if (f.name.trim() && f.birth_date) { qs.set("name", f.name.trim()); qs.set("birth_date", f.birth_date); }
+    if (f.name.trim() && f.birth_date && !inst) { qs.set("name", f.name.trim()); qs.set("birth_date", f.birth_date); }
     if (patient) qs.set("exclude", patient.id);
     const t = setTimeout(() => setDupQ([...qs.keys()].some((k) => k !== "exclude") ? qs.toString() : ""), 400);
     return () => clearTimeout(t);
@@ -318,24 +331,33 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
     setTouched({ name: true, nif: true, phone: true, guardian_phone: true, email: true, birth_date: true });
     if (invalid || nifTaken) return false;
     if (patient) {
-      const changed = Object.fromEntries(Object.entries(f).filter(([k, v]) => (patient as unknown as Record<string, unknown>)[k] !== v && !((patient as unknown as Record<string, unknown>)[k] == null && v === "")));
+      const changed: Record<string, unknown> = Object.fromEntries(Object.entries(fields()).filter(([k, v]) => (patient as unknown as Record<string, unknown>)[k] !== v && !((patient as unknown as Record<string, unknown>)[k] == null && v === "")));
+      if (kind !== (patient.kind ?? "person")) changed.kind = kind;
+      if (!inst && f.institution_id && bill !== (patient.bill_to_institution ?? true)) changed.bill_to_institution = bill;
       if (Object.keys(changed).length) await api("PATCH", `/patients/${patient.id}`, changed);
       toast(L("Dados guardados", "Details saved"));
     } else {
-      const r = await api<{ id: string; number: number }>("POST", "/patients", { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "")), ...(visitPrice ? { price_product_id: visitPrice.id } : {}) });
+      const body: Record<string, unknown> = Object.fromEntries(Object.entries(fields()).filter(([, v]) => v !== ""));
+      body.kind = kind;
+      if (!inst && f.institution_id) body.bill_to_institution = bill;
+      if (visitPrice) body.price_product_id = visitPrice.id;
+      const r = await api<{ id: string; number: number }>("POST", "/patients", body);
       let withPlan = false;
       if (plan) {
         try { await api("POST", `/patients/${r.id}/plans`, { product_id: plan.id, prior_used: prior }); withPlan = true; }
         catch (e) { toast(L(`Utente criado (n.º ${r.number}), mas o plano não foi adicionado: ${isErr(e) ? e.message : String(e)}`, `Patient created (no. ${r.number}), but the plan wasn’t added: ${isErr(e) ? e.message : String(e)}`)); }
       }
-      if (!plan || withPlan) toast(withPlan ? L(`Utente criado — n.º ${r.number}, com ${productName(plan!, "pt")}`, `Patient created — no. ${r.number}, on ${productName(plan!, "en")}`) : L(`Utente criado — n.º ${r.number}`, `Patient created — no. ${r.number}`));
+      const made = inst ? L(`Instituição criada — n.º ${r.number}`, `Institution created — no. ${r.number}`) : L(`Utente criado — n.º ${r.number}`, `Patient created — no. ${r.number}`);
+      if (!plan || withPlan) toast(withPlan ? `${made}, ${L("com", "on")} ${productName(plan!, lang)}` : made);
       onCreated ? onCreated(r.id) : openPatient(r.id);
     }
   };
   const reason = (d: Dup) => d.reason === "nif" ? L("mesmo NIF", "same NIF") : d.reason === "phone" ? L("mesmo telemóvel", "same phone") : L("mesmo nome e data de nascimento", "same name and date of birth");
   return (
-    <Sheet wide title={patient ? L("Dados do utente", "Patient Details") : L("Novo utente", "New Patient")} sub={patient ? undefined : L("Só o nome é obrigatório. Pode completar a ficha depois.", "Only the name is required. You can complete the file later.")}
-      action={patient ? L("Guardar", "Save") : warn.length ? L("Criar mesmo assim", "Create Anyway") : L("Criar utente", "Create Patient")} onAction={submit}
+    <Sheet wide title={patient ? inst ? L("Dados da instituição", "Institution Details") : L("Dados do utente", "Patient Details") : inst ? L("Nova instituição", "New Institution") : institutionId ? L("Nova criança", "New Child") : L("Novo utente", "New Patient")}
+      sub={patient ? undefined : inst ? L("Uma escola, lar ou associação que traz várias crianças. Cada criança tem a sua ficha, com as suas notas.", "A school, care home or association that brings several children. Each child has their own file, with their own notes.")
+        : institutionId && instName ? L(`Fica ligada a ${instName}. Só o nome é obrigatório.`, `Linked to ${instName}. Only the name is required.`) : L("Só o nome é obrigatório. Pode completar a ficha depois.", "Only the name is required. You can complete the file later.")}
+      action={patient ? L("Guardar", "Save") : warn.length ? L("Criar mesmo assim", "Create Anyway") : inst ? L("Criar instituição", "Create Institution") : L("Criar utente", "Create Patient")} onAction={submit}
       disabled={!f.name.trim() || !!nifTaken || (invalid && Object.keys(bad).some((k) => bad[k] && touched[k]))}>
       {(nifTaken || warn.length > 0) && (
         <div className="card pad dup" role="alert">
@@ -352,6 +374,32 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
           </div>
         </div>
       )}
+      {!institutionId && (
+        <div style={{ marginBottom: 14 }}>
+          <Seg label={L("Tipo de ficha", "Kind of file")} value={kind} onChange={(k) => { setKind(k); setTouched({}); }} options={[["person", L("Pessoa", "Person")], ["institution", L("Instituição", "Institution")]]} />
+        </div>
+      )}
+      {inst ? <>
+        <div className="grid2">
+          <Field label={L("Nome da instituição", "Institution name")} error={err("name")}><input className="input" value={f.name} onChange={set("name")} onBlur={blur("name")} placeholder={L("Ex.: Escola Básica do Sol", "E.g. Sunny Primary School")} autoFocus aria-invalid={!!err("name") || undefined} /></Field>
+          <Field label="NIF" error={err("nif")}><input className="input" value={f.nif} onChange={set("nif")} onBlur={blur("nif")} placeholder="501 234 567" inputMode="numeric" aria-invalid={!!err("nif") || undefined} /></Field>
+          <Field label={L("Telefone", "Phone")} error={err("phone")}><input className="input" value={f.phone} onChange={set("phone")} onBlur={blur("phone")} placeholder="212 345 678" inputMode="tel" aria-invalid={!!err("phone") || undefined} /></Field>
+          <Field label="Email" error={err("email")}><input className="input" value={f.email} onChange={set("email")} onBlur={blur("email")} placeholder="secretaria@escola.pt" type="email" aria-invalid={!!err("email") || undefined} /></Field>
+          <Field label={L("Pessoa de contacto", "Contact person")}><input className="input" value={f.guardian_name} onChange={set("guardian_name")} placeholder={L("Ex.: Dra. Paula Reis, diretora", "E.g. Paula Reis, head teacher")} /></Field>
+          <Field label={L("Telemóvel do contacto", "Contact’s mobile")} error={err("guardian_phone")}><input className="input" value={f.guardian_phone} onChange={set("guardian_phone")} onBlur={blur("guardian_phone")} inputMode="tel" aria-invalid={!!err("guardian_phone") || undefined} /></Field>
+        </div>
+        <Field label={L("Morada", "Address")}><input className="input" value={f.address} onChange={set("address")} placeholder={L("Rua, n.º, código postal, localidade", "Street, number, postcode, town")} /></Field>
+        {!patient && (
+          <>
+            <Field label={L("Como paga", "How they pay")}>
+              <PlanSelect value={planId} onChange={setPlanId} products={products} none={L("Sessão a sessão (sem pacote)", "Session by session (no package)")} label={L("Como paga", "How they pay")} />
+            </Field>
+            <p className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>{plan ? `${productDetail(plan, L)}. ${L("Todas as crianças da instituição o podem usar.", "Every child from the institution can use it.")}`
+              : L("As sessões das crianças ficam em dívida pela instituição. Pode escolher um pacote mais tarde.", "The children’s sessions are owed by the institution. You can choose a package later.")}</p>
+          </>
+        )}
+        <Field label={L("Nota administrativa", "Admin note")}><input className="input" value={f.admin_note} onChange={set("admin_note")} placeholder={L("Ex.: faturar ao fim do mês; vêm às terças", "E.g. invoice at the end of the month; they come on Tuesdays")} /></Field>
+      </> : <>
       <div className="grid2">
         <Field label={L("Nome", "Name")} error={err("name")}><input className="input" value={f.name} onChange={set("name")} onBlur={blur("name")} placeholder="Maria Santos" autoFocus aria-invalid={!!err("name") || undefined} /></Field>
         <Field label={L("Data de nascimento", "Date of birth")} error={err("birth_date") ?? (f.birth_date && bad.birth_date ? bad.birth_date : undefined)}><DateInput className="input" value={f.birth_date} max={ymd(new Date())} onChange={set("birth_date")} /></Field>
@@ -366,8 +414,26 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
           <select className="input" value={f.therapist_id} onChange={set("therapist_id")}><option value="">—</option>{ths?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
         </Field>
       </div>
+      {((insts?.length ?? 0) > 0 || f.institution_id) && (
+        <div className="grid2">
+          <Field label={L("Instituição", "Institution")}>
+            <select className="input" value={f.institution_id} onChange={set("institution_id")}>
+              <option value="">{L("Nenhuma", "None")}</option>
+              {insts?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </Field>
+          {f.institution_id && (
+            <Field label={L("Quem paga as sessões", "Who pays for sessions")}>
+              <select className="input" value={bill ? "inst" : "self"} onChange={(e) => setBill(e.target.value === "inst")}>
+                <option value="inst">{instName ?? L("A instituição", "The institution")}</option>
+                <option value="self">{L("A família ou o próprio", "The family or the patient")}</option>
+              </select>
+            </Field>
+          )}
+        </div>
+      )}
       <Field label={L("Morada", "Address")}><input className="input" value={f.address} onChange={set("address")} placeholder={L("Rua, n.º, código postal, localidade", "Street, number, postcode, town")} /></Field>
-      {(minor || f.guardian_name) && (
+      {(minor || f.guardian_name || !!f.institution_id) && (
         <div className="grid2">
           <Field label={L("Encarregado de educação", "Parent or guardian")}><input className="input" value={f.guardian_name} onChange={set("guardian_name")} /></Field>
           <Field label={L("Telemóvel do encarregado", "Guardian’s mobile")} error={err("guardian_phone")}><input className="input" value={f.guardian_phone} onChange={set("guardian_phone")} onBlur={blur("guardian_phone")} inputMode="tel" aria-invalid={!!err("guardian_phone") || undefined} /></Field>
@@ -381,7 +447,7 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
           <select className="input" value={f.lang} onChange={set("lang")}><option value="pt">Português</option><option value="en">English</option></select>
         </Field>
       </div>
-      {!patient && (
+      {!patient && !(f.institution_id && bill) && (
         <>
           <Field label={L("Como paga", "How they pay")}>
             <PlanSelect value={planId} onChange={setPlanId} products={products} prices none={L("Sessão a sessão, preço habitual", "Visit by visit, usual price")} label={L("Como paga", "How they pay")} />
@@ -393,6 +459,7 @@ export function PatientDetails({ patient, onCreated }: { patient?: PatientRec; o
         </>
       )}
       <Field label={L("Nota administrativa (não clínica)", "Admin note (not clinical)")}><input className="input" value={f.admin_note} onChange={set("admin_note")} placeholder={L("Ex.: prefere manhãs; fatura em nome da empresa", "E.g. prefers mornings; invoice to their company")} /></Field>
+      </>}
     </Sheet>
   );
 }
@@ -536,7 +603,7 @@ export function AddWaitlist() {
         <Seg label={L("Quem", "Who")} value={pid === "new" ? "new" : "patient"} onChange={(v) => setPid(v === "new" ? "new" : "")}
           options={[["patient", L("Utente", "Patient")], ["new", L("Pessoa nova", "Someone New")]]} />
       </div>
-      {pid !== "new" && <Field label={L("Utente", "Patient")}><PatientPicker value={pid} label={L("Utente", "Patient")} onChange={(p) => setPid(p?.id ?? "")} /></Field>}
+      {pid !== "new" && <Field label={L("Utente", "Patient")}><PatientPicker value={pid} label={L("Utente", "Patient")} kind="person" onChange={(p) => setPid(p?.id ?? "")} /></Field>}
       {pid === "new" && <div className="grid2">
         <Field label={L("Nome", "Name")}><input className="input" value={f.name} onChange={set("name")} /></Field>
         <Field label={L("Telemóvel", "Mobile")}><input className="input" value={f.phone} onChange={set("phone")} inputMode="tel" /></Field>
@@ -563,7 +630,7 @@ export function AddAttendee({ appt }: { appt: Appointment }) {
     <Sheet title={L("Inscrever na aula", "Add to Class")} sub={`${appt.title} — ${(appt.attendees?.length ?? 0)}/${appt.capacity}`} action={L("Inscrever", "Add")} disabled={!pid}
       onAction={async () => { await api("POST", `/appointments/${appt.id}/attendees`, { patient_id: pid }); toast(L("Inscrito", "Added")); }}>
       <Field label={L("Utente", "Patient")}>
-        <PatientPicker value={pid} label={L("Utente", "Patient")} exclude={taken} autoFocus onChange={(p) => setPid(p?.id ?? "")} />
+        <PatientPicker value={pid} label={L("Utente", "Patient")} kind="person" exclude={taken} autoFocus onChange={(p) => setPid(p?.id ?? "")} />
       </Field>
     </Sheet>
   );

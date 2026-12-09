@@ -1,6 +1,6 @@
 {
   "version": "1.2.0",
   "date": "2026-12-08",
-  "notes_pt": "Gravação rápida em Hoje (escolhe o utente depois); gravar uma sessão depois da hora ou já realizada; a gravação continua com o ecrã bloqueado.",
-  "notes_en": "Quick recording on Today (choose the patient afterwards); record a session after its hour or once done; recording carries on with the screen locked."
+  "notes_pt": "Gravação rápida em Hoje (escolhe o utente depois); gravar uma sessão depois da hora ou já realizada; a gravação continua com o ecrã bloqueado. Instituições: uma escola ou lar mostra as crianças que traz, e a ficha de cada criança mostra a sua instituição.",
+  "notes_en": "Quick recording on Today (choose the patient afterwards); record a session after its hour or once done; recording carries on with the screen locked. Institutions: a school or care home shows the children it brings, and each child's file shows their institution."
 }

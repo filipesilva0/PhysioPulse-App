@@ -13,7 +13,7 @@ type Appt = Omit<Appointment, "therapist_name" | "patient_name" | "patient_numbe
 export interface PreviewState {
   role: () => Role;
   me: () => { id: string; name: string };
-  patients: { id: string; name: string; number: number; nif: string | null; active: boolean }[];
+  patients: { id: string; name: string; number: number; nif: string | null; active: boolean; kind?: "person" | "institution"; institution_id?: string | null; bill_to_institution?: boolean }[];
   appts: Appt[];
   audit: (action: string, pid: string | null, detail?: string) => void;
 }
@@ -67,13 +67,16 @@ const STAFF = [{ id: "fs", name: "Filipe Silva", role: "owner" as const }, { id:
 let payNo = 1;
 
 const closed = (day: string) => !!closes[ym(day)];
+/** Who pays for a person's visits: their institution when it pays for them (server 0.28), else themselves. */
+const payer = (S: PreviewState, pid: string) => { const c = S.patients.find((x) => x.id === pid); return c?.institution_id && c.bill_to_institution !== false ? c.institution_id : pid; };
+const mine = (S: PreviewState, p: { patient_id: string; shared_with: string | null }, pid: string) => p.patient_id === pid || p.shared_with === pid || (payer(S, pid) !== pid && p.patient_id === payer(S, pid));
 const usedOf = (S: PreviewState, plan: string, month?: string, exclude?: [string, string | null]) =>
   S.appts.filter((a) => a.plan_id === plan && a.status === "done" && !(exclude && a.id === exclude[0]) && (!month || ym(new Date(a.starts_at)) === month)).length
   + S.appts.flatMap((a) => a.attendees.filter((x) => x.plan_id === plan && x.attended && !(exclude && a.id === exclude[0] && x.patient_id === exclude[1]) && (!month || ym(new Date(a.starts_at)) === month))).length;
 
 function pickPlan(S: PreviewState, patient: string, applies: "session" | "class", day: string, kind: string, apptId: string, only?: string) {
   if (kind === "home") return null;
-  return plans.filter((p) => (p.patient_id === patient || p.shared_with === patient) && p.applies_to === applies && p.status === "active" && p.starts_on <= day
+  return plans.filter((p) => mine(S, p, patient) && p.applies_to === applies && p.status === "active" && p.starts_on <= day
     && (!p.expires_on || p.expires_on >= day) && (!only || p.id === only)
     && (kind !== "assessment" || (p.includes_assessment && !S.appts.some((x) => x.plan_id === p.id && x.kind === "assessment" && x.status === "done" && x.id !== apptId)))
     && (p.sessions == null || p.sessions > (p.kind === "pack" ? p.prior_used : 0) + usedOf(S, p.id, p.kind === "monthly" ? ym(day) : undefined, [apptId, applies === "class" ? patient : null])))
@@ -106,7 +109,7 @@ export function moneyOnAttended(S: PreviewState, a: Appt, pid: string, attended:
   x.plan_id = plan; x.charge_cents = plan ? null : visitFor(S, "class", pid);
 }
 const live = (p: (typeof payments)[number]) => !p.voided_at;
-export const paidFor = (appt: string, patient: string | null) => payments.filter((p) => live(p) && p.appointment_id === appt && (!patient || p.patient_id === patient)).reduce((t, p) => t + p.amount_cents, 0);
+export const paidFor = (appt: string, patient: string | null) => payments.filter((p) => live(p) && p.appointment_id === appt && (!patient || (p.for_patient_id ?? p.patient_id) === patient)).reduce((t, p) => t + p.amount_cents, 0);
 
 /** For the legal tools' confirmation: payments recorded for a patient and what they owe. */
 export const moneyFacts = (S: PreviewState, pid: string) => ({ payments: payments.filter((p) => p.patient_id === pid).length, owed_cents: owed(S, pid).reduce((t, x) => t + x.due_cents, 0) });
@@ -129,12 +132,13 @@ function owed(S: PreviewState, only?: string): Owed[] {
       out.push({ type: "month", patient_id: p.patient_id, appointment_id: null, plan_id: p.id, month: m + "-01", day: m + "-01", what: "monthly", name_pt: p.name_pt, name_en: p.name_en, price_cents: p.price_cents, due_cents: p.price_cents - payments.filter((x) => live(x) && x.plan_id === p.id && x.covers_month === m + "-01").reduce((t, x) => t + x.amount_cents, 0) });
     }
   }
-  return out.filter((o) => o.due_cents > 0 && (!only || o.patient_id === only)).map((o) => { const pt = S.patients.find((x) => x.id === o.patient_id)!; return { ...o, patient_name: pt.name, patient_number: pt.number }; })
+  return out.map((o) => { const by = o.type === "appointment" ? payer(S, o.patient_id) : o.patient_id; return by === o.patient_id ? o : { ...o, patient_id: by, child_id: o.patient_id, child_name: S.patients.find((x) => x.id === o.patient_id)?.name ?? null }; })
+    .filter((o) => o.due_cents > 0 && (!only || o.patient_id === only)).map((o) => { const pt = S.patients.find((x) => x.id === o.patient_id)!; return { ...o, patient_name: pt.name, patient_number: pt.number }; })
     .sort((a, b) => a.day.localeCompare(b.day) || a.patient_name.localeCompare(b.patient_name));
 }
 
 /** Packages and plans in use by a patient (file header and summary; patient list). Same order as the server. */
-export const livePlans = (S: PreviewState, pid: string) => plans.filter((x) => (x.patient_id === pid || x.shared_with === pid) && (x.status === "active" || x.status === "paused"))
+export const livePlans = (S: PreviewState, pid: string) => plans.filter((x) => mine(S, x, pid) && (x.status === "active" || x.status === "paused"))
   .map((x) => planOut(S, x)).sort((a, c) => c.starts_on.localeCompare(a.starts_on));
 export const listPlan = (S: PreviewState, pid: string) => {
   const p = plans.filter((x) => x.patient_id === pid && (x.status === "active" || x.status === "paused"))
@@ -151,7 +155,7 @@ const planOut = (S: PreviewState, p: PlanRow): Plan => {
 };
 const payOut = (S: PreviewState, p: (typeof payments)[number]): Payment => {
   const pt = p.patient_id ? S.patients.find((x) => x.id === p.patient_id) : undefined;
-  return { ...p, patient_name: pt?.name ?? null, patient_number: pt?.number ?? null, created_by_name: STAFF.find((x) => x.id === p.created_by)?.name ?? null };
+  return { ...p, patient_name: pt?.name ?? null, patient_number: pt?.number ?? null, for_patient_name: p.for_patient_id ? S.patients.find((x) => x.id === p.for_patient_id)?.name ?? null : null, created_by_name: STAFF.find((x) => x.id === p.created_by)?.name ?? null };
 };
 function totals(month: string): Totals {
   const ps = payments.filter((p) => live(p) && ym(p.received_on) === month);
@@ -166,7 +170,7 @@ function totals(month: string): Totals {
 }
 
 function addPayment(S: PreviewState, b: { patient_id: string | null; method: Method; received_on: string; amount_cents: number; description: string; appointment_id?: string | null; plan_id?: string | null; covers_month?: string | null; invoice_number?: string; by?: string }) {
-  const p = { id: uid(), number: payNo++, received_on: b.received_on, patient_id: b.patient_id, amount_cents: b.amount_cents, method: b.method, description: b.description,
+  const p = { id: uid(), number: payNo++, received_on: b.received_on, patient_id: b.patient_id, for_patient_id: null as string | null, amount_cents: b.amount_cents, method: b.method, description: b.description,
     appointment_id: b.appointment_id ?? null, plan_id: b.plan_id ?? null, covers_month: b.covers_month ?? null, invoice_number: b.invoice_number ?? "", invoice_file_id: null,
     invoiced_at: b.invoice_number ? new Date().toISOString() : null, note: "", created_by: b.by ?? S.me().id, created_at: new Date(b.received_on + "T12:00:00").toISOString(), voided_at: null, void_reason: "" };
   payments.push(p);
@@ -202,7 +206,8 @@ export function moneySeed(S: PreviewState) {
       const w = walkins[i % walkins.length];
       const amount = w === "Avaliação inicial" ? 3000 : w === "Aula de grupo" ? 1000 : w === "Domicílio" ? 4000 : 2000;
       // Most history belongs to patients not in this small sample list (walk-ins in the preview).
-      const pt = i % 25 === 0 ? S.patients[(i + k) % S.patients.length] : null;
+      const people = S.patients.filter((x) => x.kind !== "institution" && !x.institution_id);
+      const pt = i % 25 === 0 ? people[(i + k) % people.length] : null;
       addPayment(S, { patient_id: pt?.id ?? null, method: (["mbway", "cash", "transfer", "mbway", "card"] as Method[])[i % 5], received_on: d, amount_cents: amount * (i % 9 === 0 ? 4 : 1), description: `${w} ${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`, invoice_number: `FR ${y}/${1000 + i + (5 - k) * 400}`, by: i % 2 ? "mc" : "fs" });
     }
     for (const [cat, sup, v, day] of [["rent", "Senhorio — Imóveis Sado", 85000, 1], ["utilities", "EDP Comercial", 6000 + k * 410, 8], ["telecom", "MEO", 3999, 12], ["supplies", "Fisiomed Lda.", 8000 + k * 900, 15], ["accounting", "Contas Certas, Lda.", 12300, 28]] as const)
@@ -284,7 +289,9 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
     case "GET /patients/:id/money": {
       const o = owed(S, id);
       S.audit("patient.viewed", id, "money");
-      return { plans: plans.filter((x) => x.patient_id === id || x.shared_with === id).map((x) => planOut(S, x)).sort((a, c) => Number(["active", "paused"].includes(c.status)) - Number(["active", "paused"].includes(a.status)) || c.starts_on.localeCompare(a.starts_on)),
+      const by = payer(S, id), inst = by !== id ? S.patients.find((x) => x.id === by) : undefined;
+      return { billed_to: inst ? { id: inst.id, name: inst.name, due_cents: owed(S, inst.id).filter((x) => x.child_id === id).reduce((t, x) => t + x.due_cents, 0) } : null,
+        plans: plans.filter((x) => mine(S, x, id)).map((x) => planOut(S, x)).sort((a, c) => Number(["active", "paused"].includes(c.status)) - Number(["active", "paused"].includes(a.status)) || c.starts_on.localeCompare(a.starts_on)),
         payments: payments.filter((x) => x.patient_id === id).map((x) => payOut(S, x)).sort((a, c) => c.received_on.localeCompare(a.received_on) || c.number - a.number),
         owed: o, due_cents: o.reduce((t, x) => t + x.due_cents, 0) };
     }
@@ -355,10 +362,12 @@ export function preview3(method: string, path: string, body: unknown, m: M, S: P
         const amount = Number(it.amount_cents);
         if (!(amount > 0)) fail(400, m("Verifique o valor.", "Check the amount."));
         let desc = str(it.description), covers: string | null = null;
-        if (it.appointment_id) { const a = S.appts.find((x) => x.id === it.appointment_id)!; const d = new Date(a.starts_at); desc ||= `${({ session: "Sessão", assessment: "Avaliação inicial", home: "Domicílio", class: "Aula de grupo" } as Record<string, string>)[a.kind] ?? "Marcação"} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; }
+        const child = it.for_patient_id && it.for_patient_id !== b.patient_id ? S.patients.find((x) => x.id === it.for_patient_id) : undefined;
+        if (it.appointment_id) { const a = S.appts.find((x) => x.id === it.appointment_id)!; const d = new Date(a.starts_at); desc ||= `${({ session: "Sessão", assessment: "Avaliação inicial", home: "Domicílio", class: "Aula de grupo" } as Record<string, string>)[a.kind] ?? "Marcação"} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}${child ? ` — ${child.name}` : ""}`; }
         if (it.plan_id) { const pl = plans.find((x) => x.id === it.plan_id)!; if (pl.kind === "monthly") { covers = str(it.covers_month).slice(0, 7) || ym(new Date()); desc ||= `${pl.name_pt} — ${MONTHS_PT[+covers.slice(5) - 1]} de ${covers.slice(0, 4)}`; covers += "-01"; } else desc ||= pl.name_pt; }
         if (!desc) fail(400, m("Descreva o que está a ser pago.", "Describe what is being paid."));
         const py = addPayment(S, { patient_id: (b.patient_id as string) || null, method: b.method as Method, received_on: day, amount_cents: amount, description: desc, appointment_id: (it.appointment_id as string) ?? null, plan_id: (it.plan_id as string) ?? null, covers_month: covers, invoice_number: str(b.invoice_number) });
+        py.for_patient_id = child?.id ?? null;
         py.created_at = new Date().toISOString(); ids.push(py.id); numbers.push(py.number);
       }
       S.audit("payment.recorded", (b.patient_id as string) || null, `${b.method} x${ids.length}`);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileDown, FileSignature, FileText, History, Lock,
-  MoreHorizontal, Mic, PenLine, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
+  MoreHorizontal, Mic, PenLine, Building2, Link2, Globe, Plus, Receipt, Search, Sparkles, Trash2, Upload, UserPlus, X, Pill, Package, Eye, EyeOff, Mail, UserPen, Users, TrendingDown, TriangleAlert,
 } from "lucide-react";
 import { useApp, eur, type Lang } from "../lib/ctx";
 import { c2e, methodLabel, owedKey, owedLabel, planName, planStatusLabel, productName, type Payment, type PatientMoney, type Plan, type Product } from "../lib/money";
@@ -12,7 +12,7 @@ import {
   useApi, age, fmtDate, hm, relDay, relWhen, toneFor, blockSummary, redFlagLabel, CONSENT_KINDS, REFUSABLE, NOTE_TEMPLATES, TEST_LIBRARY, testName,
   regionLabel, symptomLabel, consentLabel, kindLabel, statusLabel, ymd, docKindLabel, fileSize, DOC_ACCEPT, serverMade,
   type Anamnesis, type Block, type DocKind, type DocumentRow, type ConsentKind, type ConsentRow, type ConsentText, type ConsentFull, type Note, type PatientFile,
-  type PatientRec, type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
+  type Member, type PatientRec, type PatientRow, type Prescription, type Region, type TestResult, type Therapist,
 } from "../lib/data";
 import { Layout, Toolbar } from "../components/Layout";
 import { Avatar, Badge, Empty, Field, Head, Seg, Sheet, SkelRows, Sparkline } from "../components/ui";
@@ -25,6 +25,7 @@ import { AnonymisePatient, DeletePatient, ExportRecord } from "../components/Leg
 import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { DraftCard, RecordSheet, Recordings, useRec, type RecordingDraft } from "../components/Recording";
 import { PortalAccess } from "../components/PortalSheets";
+import { PatientPicker } from "../components/PatientPicker";
 import { anamnesisDrafts, noteDrafts, type NoteDraft } from "../lib/drafts";
 import { Anamnese } from "../components/Anamnese";
 
@@ -37,7 +38,7 @@ export default function Patients() {
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-  const [filter, setFilter] = useState<"all" | "booked">("all");
+  const [filter, setFilter] = useState<"all" | "booked" | "inst">("all");
   const clinical = role !== "reception";
   const allowed: Tab[] = clinical ? ["summary", "anamnese", "notes", "tests", "rx", "consents", "docs", "pay"] : ["summary", "rx", "consents", "docs", "pay"];
   const [tab, setTab] = useState<Tab>(allowed[0]);
@@ -50,7 +51,8 @@ export default function Patients() {
   const list = useApi<PatientRow[]>(`/patients?limit=${pages * PAGE + 1}${dq ? `&q=${encodeURIComponent(dq)}` : ""}`, { keep: true });
   const more = (list.data?.length ?? 0) > pages * PAGE;
   const { data: ths } = useApi<Therapist[]>("/therapists");
-  const rows = (list.data ?? []).slice(0, pages * PAGE).filter((x) => filter === "all" || x.next_at);
+  const rows = (list.data ?? []).slice(0, pages * PAGE).filter((x) => filter === "all" || (filter === "inst" ? x.kind === "institution" : x.next_at));
+  const hasInst = (list.data ?? []).some((x) => x.kind === "institution") || filter === "inst";
   const file = useApi<PatientFile>(patientId ? `/patients/${patientId}` : null);
   const f = file.data && file.data.patient.id === patientId ? file.data : undefined;
   useEffect(() => { setPatientName(f?.patient.name ?? ""); }, [f?.patient.name]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -73,7 +75,7 @@ export default function Patients() {
     const total = Math.min(list.data?.length ?? 0, pages * PAGE);
     return (
       <Layout label={L("Utentes", "Patients")}>
-        <Toolbar center={<Seg label={L("Mostrar", "Show")} value={filter} onChange={setFilter} options={[["all", L("Todos", "All")], ["booked", L("Com marcação", "Booked")]]} />}
+        <Toolbar center={<Seg label={L("Mostrar", "Show")} value={filter} onChange={setFilter} options={[["all", L("Todos", "All")], ["booked", L("Com marcação", "Booked")], ...(hasInst ? [["inst", L("Instituições", "Institutions")] as ["inst", string]] : [])]} />}
           actions={<button className="btn pri" onClick={() => openSheet(<NewPatient />)}><UserPlus />{L("Novo utente…", "New Patient…")}</button>} />
         <div className="wrap foco">
           <div className="foco-head"><h1><Users className="foco-ic" aria-hidden="true" />{L("Utentes", "Patients")}</h1></div>
@@ -88,13 +90,20 @@ export default function Patients() {
               </div>
               {list.error && <p className="err">{list.error}</p>}
               {!list.data && !list.error && <SkelRows n={6} label={L("A carregar utentes…", "Loading patients…")} />}
-              {list.data && rows.length === 0 && <p className="small muted">{dq ? L(`Nenhum utente encontrado para “${dq}”.`, `No patients found for “${dq}”.`) : L("Ninguém com marcação.", "No one is booked.")}</p>}
+              {list.data && rows.length === 0 && <p className="small muted">{dq ? L(`Nenhum utente encontrado para “${dq}”.`, `No patients found for “${dq}”.`) : filter === "inst" ? L("Ainda não há instituições.", "No institutions yet.") : L("Ninguém com marcação.", "No one is booked.")}</p>}
               {rows.length > 0 && (
                 <div className="rows plist">
-                  {rows.map((x) => (
+                  {rows.map((x) => x.kind === "institution" ? (
+                    <button key={x.id} className="row" onClick={() => openPatient(x.id)}>
+                      <InstAvatar />
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>{L("Instituição", "Institution")} · n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
+                      <span className="nx s">{kidsLabel(x.members ?? 0, L)}</span>
+                      <ChevronRight size={14} className="chev" />
+                    </button>
+                  ) : (
                     <button key={x.id} className="row" onClick={() => openPatient(x.id)}>
                       <Avatar name={x.name} color={toneFor(ths, x.therapist_id)} />
-                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{x.name}</span><span className="s" style={{ display: "block" }}>n.º {x.number}{x.institution_name ? ` · ${x.institution_name}` : ""}{x.phone ? ` · ${x.phone}` : ""}{x.plan ? <span className="plan-tag"> · {planShort(x.plan, lang, L)}</span> : null}</span></span>
                       <span className="nx s">{x.next_at ? <span title={L("Próxima marcação", "Next appointment")}><CalendarClock size={12} aria-hidden="true" className="nx-ic" /><span className="sr-only">{L("Próxima marcação: ", "Next appointment: ")}</span>{when(x.next_at)}</span> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
                       <ChevronRight size={14} className="chev" />
                     </button>
@@ -125,6 +134,7 @@ export default function Patients() {
   }
 
   const p = f.patient;
+  if (p.kind === "institution") return <InstitutionFile f={f} back={back} />;
   const a = age(p.birth_date);
   const now = new Date().toISOString();
   const next = f.appointments.filter((x) => x.status === "booked" && x.starts_at > now).reverse();
@@ -176,6 +186,7 @@ export default function Patients() {
           )}
           {p.email && <div><dt>Email</dt><dd>{p.email}</dd></div>}
           <div><dt>NIF</dt><dd>{p.nif || "—"}</dd></div>
+          {f.institution && <div><dt>{L("Instituição", "Institution")}</dt><dd><button className="linkbtn" style={{ marginLeft: 0 }} onClick={() => openPatient(f.institution!.id)}>{f.institution.name}</button></dd></div>}
           {p.guardian_name && <div><dt>{L("Encarregado", "Guardian")}</dt><dd>{p.guardian_name}{p.guardian_phone ? `, ${p.guardian_phone}` : ""}</dd></div>}
         </dl>
         {p.admin_note && <p className="small muted" style={{ margin: "-6px 0 14px" }}>{p.admin_note}</p>}
@@ -306,21 +317,22 @@ function PatientActions({ f }: { f: PatientFile }) {
   );
   const owner = role === "owner";
   const anon = !!p.anonymised_at;
+  const inst = p.kind === "institution";
   return (
     <div ref={ref} style={{ position: "relative" }}>
       <button className="btn icon round" aria-haspopup="menu" aria-expanded={open} aria-label={L("Mais ações do utente", "More patient actions")} title={L("Mais ações", "More actions")} onClick={() => setOpen(!open)}><MoreHorizontal /></button>
       {open && (
         <div className="menu frosted right" role="menu">
           {item(<UserPen size={14} />, L("Editar dados…", "Edit Details…"), () => openSheet(<PatientDetails patient={p} />), false, anon)}
-          {item(<Globe size={14} />, L("Área de utente…", "Patient Area…"), () => openSheet(<PortalAccess pid={p.id} />), false, anon)}
+          {!inst && item(<Globe size={14} />, L("Área de utente…", "Patient Area…"), () => openSheet(<PortalAccess pid={p.id} />), false, anon)}
           <div className="msep" />
-          {item(<FileDown size={14} />, L("Exportar processo clínico…", "Export Clinical Record…"), () => openSheet(<ExportRecord pid={p.id} name={p.name} number={p.number} />), false, role === "reception")}
-          {item(<Package size={14} />, L("Pacote de reembolso…", "Reimbursement Pack…"), () => openSheet(<ReimbursementPack pid={p.id} name={p.name} />), false, role === "reception" || anon)}
-          {item(<Mail size={14} />, L("Carta de alta…", "Discharge Letter…"), () => openSheet(<DischargeLetter pid={p.id} name={p.name} lang={p.lang} />), false, role === "reception" || anon)}
+          {!inst && item(<FileDown size={14} />, L("Exportar processo clínico…", "Export Clinical Record…"), () => openSheet(<ExportRecord pid={p.id} name={p.name} number={p.number} />), false, role === "reception")}
+          {!inst && item(<Package size={14} />, L("Pacote de reembolso…", "Reimbursement Pack…"), () => openSheet(<ReimbursementPack pid={p.id} name={p.name} />), false, role === "reception" || anon)}
+          {!inst && item(<Mail size={14} />, L("Carta de alta…", "Discharge Letter…"), () => openSheet(<DischargeLetter pid={p.id} name={p.name} lang={p.lang} />), false, role === "reception" || anon)}
           {item(<History size={14} />, L("Registo de acessos", "Access Log"), () => openSheet(<AccessLog patientId={p.id} name={p.name} />), false, !owner)}
           <div className="msep" />
-          {item(<EyeOff size={14} />, L("Anonimizar utente…", "Anonymise Patient…"), () => openSheet(<AnonymisePatient pid={p.id} name={p.name} number={p.number} />), true, !owner || anon)}
-          {item(<Trash2 size={14} />, L("Apagar utente…", "Delete Patient…"), () => openSheet(<DeletePatient pid={p.id} name={p.name} number={p.number} />), true, !owner)}
+          {!inst && item(<EyeOff size={14} />, L("Anonimizar utente…", "Anonymise Patient…"), () => openSheet(<AnonymisePatient pid={p.id} name={p.name} number={p.number} />), true, !owner || anon)}
+          {item(<Trash2 size={14} />, inst ? L("Apagar instituição…", "Delete Institution…") : L("Apagar utente…", "Delete Patient…"), () => openSheet(<DeletePatient pid={p.id} name={p.name} number={p.number} />), true, !owner)}
         </div>
       )}
     </div>
@@ -904,9 +916,9 @@ function Documents({ f }: { f: PatientFile }) {
 }
 
 /** Packages and plans, what's owed and the payments of one patient (everyone; the server logs the read). */
-function Payments({ pid, patient }: { pid: string; patient: PatientRec }) {
+function Payments({ pid, patient, institution }: { pid: string; patient: PatientRec; institution?: boolean }) {
   const ctx = useApp();
-  const { L, lang, openSheet, toast, confirm } = ctx;
+  const { L, lang, role, openSheet, toast, confirm, openPatient } = ctx;
   const { data, error } = useApi<PatientMoney>(`/patients/${pid}/money`);
   const { data: products } = useApi<Product[]>("/products");
   const ownPrice = patient.price_product_id ? products?.find((x) => x.id === patient.price_product_id) : undefined;
@@ -932,14 +944,24 @@ function Payments({ pid, patient }: { pid: string; patient: PatientRec }) {
   return (
     <>
       {/* Foco (3 Dec 2026): sections under green headings, no cards. */}
+      {data.billed_to && (
+        <div className="notices"><button className="notice info" onClick={() => openPatient(data.billed_to!.id)}><Building2 />
+          {data.billed_to.due_cents ? L(`As sessões são pagas por ${data.billed_to.name}: ${eur(c2e(data.billed_to.due_cents), lang)} em dívida por esta criança.`, `Sessions are paid by ${data.billed_to.name}: ${eur(c2e(data.billed_to.due_cents), lang)} owed for this child.`)
+            : L(`As sessões são pagas por ${data.billed_to.name}.`, `Sessions are paid by ${data.billed_to.name}.`)}
+          <span className="notice-act">{L("Abrir…", "Open…")}</span></button></div>
+      )}
+      {!(data.billed_to && !data.due_cents) && <>
       <div className="foco-h"><h2>{L("Em dívida", "Owed")}</h2><button className="linkbtn" onClick={() => openSheet(<RecordPayment patientId={pid} />)}>{L("Registar pagamento…", "Record Payment…")}</button></div>
       <div className={`pay-due num ${data.due_cents ? "owed" : ""}`}>{eur(c2e(data.due_cents), lang)}</div>
-      {data.owed.slice(0, 4).map((o) => <div key={owedKey(o)} className="small pay-owed"><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
-      {data.owed.length > 4 && <div className="small muted">{L(`e mais ${data.owed.length - 4}`, `and ${data.owed.length - 4} more`)}</div>}
+      {data.owed.slice(0, institution ? 200 : 4).map((o) => <div key={owedKey(o)} className="small pay-owed"><span>{owedLabel(o, lang)}</span><span className="num">{eur(c2e(o.due_cents), lang)}</span></div>)}
+      {!institution && data.owed.length > 4 && <div className="small muted">{L(`e mais ${data.owed.length - 4}`, `and ${data.owed.length - 4} more`)}</div>}
+      </>}
       <div className="foco-h"><h2>{L("Pacotes e planos", "Packages and plans")}</h2><button className="linkbtn" onClick={() => openSheet(live.length === 1 && live[0].patient_id === pid ? <ChangePlan plan={live[0]} /> : <SellPlan patientId={pid} />)}>{live.length === 1 && live[0].patient_id === pid ? <>{L("Mudar…", "Change…")}</> : L("Adicionar…", "Add…")}</button></div>
-          {live.length === 0 && <p className="small muted">{L("Sessão a sessão: cada sessão é paga à parte", "Session by session: each one is paid on its own")}
-            {ownPrice ? ` · ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}` : usual ? ` · ${eur(c2e(usual.price_cents), lang)}` : ""}.{" "}
-            {!patient.anonymised_at && <button className="linkbtn" onClick={() => openSheet(<VisitPriceSheet patientId={pid} current={patient.price_product_id} name={patient.name} />)}>{L("Mudar preço…", "Change Price…")}</button>}</p>}
+          {live.length === 0 && <p className="small muted">{data.billed_to ? L(`Sem pacote. Quando ${data.billed_to.name} comprar um, esta criança também o usa.`, `No package. When ${data.billed_to.name} buys one, this child uses it too.`)
+            : <>{institution ? L("Sessão a sessão: cada sessão das crianças é paga à parte. Um pacote comprado aqui serve para todas.", "Session by session: each child’s session is paid on its own. A package bought here works for all of them.")
+              : L("Sessão a sessão: cada sessão é paga à parte", "Session by session: each one is paid on its own")}
+            {ownPrice ? ` · ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}` : usual ? ` · ${eur(c2e(usual.price_cents), lang)}` : ""}{institution ? "" : "."}{" "}
+            {!patient.anonymised_at && <button className="linkbtn" onClick={() => openSheet(<VisitPriceSheet patientId={pid} current={patient.price_product_id} name={patient.name} />)}>{L("Mudar preço…", "Change Price…")}</button>}</>}</p>}
           {live.length > 0 && ownPrice && <p className="small muted">{L(`Sessões fora do pacote: ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}`, `Sessions outside the package: ${productName(ownPrice, lang)}, ${eur(c2e(ownPrice.price_cents), lang)}`)}</p>}
           {live.map((pl) => (
             <div key={pl.id} className="pay-plan">
@@ -971,6 +993,117 @@ function Payments({ pid, patient }: { pid: string; patient: PatientRec }) {
         ))}</div>
       )}
     </>
+  );
+}
+
+// ───────── institutions (8 Dec 2026) ─────────
+
+const InstAvatar = ({ size = "" }: { size?: "" | "md" }) => <span className={`avatar inst ${size}`} aria-hidden="true"><Building2 /></span>;
+const kidsLabel = (n: number, L: (pt: string, en: string) => string) => n === 0 ? L("Sem crianças", "No children") : n === 1 ? L("1 criança", "1 child") : L(`${n} crianças`, `${n} children`);
+
+/** An institution's file: a school or care home that sends several children. No clinical record of its own; its
+ *  children keep their own files (and notes). Views: Crianças, Pagamentos (everything owed for every child), Documentos. */
+function InstitutionFile({ f, back }: { f: PatientFile; back: JSX.Element }) {
+  const ctx = useApp();
+  const { L, lang, openSheet, openPatient, toast } = ctx;
+  const { data: ths } = useApi<Therapist[]>("/therapists");
+  const p = f.patient;
+  const [view, setView] = useState<"kids" | "pay" | "docs">("kids");
+  const members = f.members ?? [];
+  const own = (f.plans ?? []).filter((x) => x.patient_id === p.id);
+  const addChild = () => openSheet(<PatientDetails institutionId={p.id} onCreated={() => setView("kids")} />);
+  const linkChild = () => openSheet(<LinkChild inst={p.id} name={p.name} taken={new Set(members.map((m) => m.id))} />);
+  const unlink = (m: Member) => api("PATCH", `/patients/${m.id}`, { institution_id: null })
+    .then(() => toast(L(`${m.name} já não está ligado(a) a ${p.name}`, `${m.name} is no longer linked to ${p.name}`), () => { api("PATCH", `/patients/${m.id}`, { institution_id: p.id }).catch(() => {}); }, L("Desfazer", "Undo")))
+    .catch((x) => toast(isErr(x) ? x.message : String(x)));
+  const rowMenu = (e: React.MouseEvent, m: Member) => openMenu(ctx, e, [
+    { label: L("Abrir ficha", "Open File"), fn: () => openPatient(m.id) },
+    { label: L("Nova marcação…", "New Appointment…"), fn: () => openSheet(<NewAppointment patientId={m.id} prescriptions={[]} />) },
+    "-" as const,
+    { label: L("Desligar da instituição", "Unlink From Institution"), fn: () => unlink(m) },
+  ]);
+  const views: ["kids" | "pay" | "docs", string][] = [["kids", L("Crianças", "Children")], ["pay", L("Pagamentos", "Payments")], ["docs", L("Documentos", "Documents")]];
+  return (
+    <Layout label={L("Utentes", "Patients")}>
+      <Toolbar
+        center={<div className="seg" role="tablist" aria-label={L("Ficha da instituição", "Institution file")}>
+          {views.map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} aria-pressed={view === k} onClick={() => setView(k)}>{t}</button>)}
+        </div>}
+        actions={<>
+          <PatientActions f={f} />
+          <button className="btn pri" disabled={!!p.anonymised_at} onClick={addChild}><UserPlus />{L("Adicionar criança…", "Add Child…")}</button>
+        </>}
+      />
+      <div className="wrap foco pfile">
+        <div className="crumb">{back}</div>
+        <div className="pf-head">
+          <InstAvatar size="md" />
+          <div className="pf-id">
+            <h1>{p.name}</h1>
+            <p className="foco-sub">{[L("Instituição", "Institution"), `n.º ${p.number}`, kidsLabel(members.filter((m) => m.active).length, L), p.phone || null].filter(Boolean).join(" · ")}</p>
+          </div>
+        </div>
+        <dl className="meta-line">
+          {p.guardian_name && <div><dt>{L("Contacto", "Contact")}</dt><dd>{p.guardian_name}{p.guardian_phone ? `, ${p.guardian_phone}` : ""}</dd></div>}
+          {p.email && <div><dt>Email</dt><dd>{p.email}</dd></div>}
+          <div><dt>NIF</dt><dd>{p.nif || "—"}</dd></div>
+          {f.plans && (
+            <div><dt>{L("Plano", "Plan")}</dt><dd>{own.length ? planShort(own[0], lang, L) : L("Sessão a sessão", "Session by session")}
+              {!p.anonymised_at && <button className="linkbtn" onClick={() => openSheet(own.length === 1 ? <ChangePlan plan={own[0]} /> : <SellPlan patientId={p.id} />)}>{own.length === 1 ? L("Mudar…", "Change…") : own.length ? L("Adicionar…", "Add…") : L("Escolher…", "Choose…")}</button>}</dd></div>
+          )}
+          {p.address && <div><dt>{L("Morada", "Address")}</dt><dd>{p.address}</dd></div>}
+        </dl>
+        {p.admin_note && <p className="small muted" style={{ margin: "-6px 0 14px" }}>{p.admin_note}</p>}
+        {view === "kids" && (members.length === 0 ? (
+          <Empty icon={<Users />} title={L("Ainda sem crianças", "No children yet")}
+            text={L("Adicione as crianças que a instituição traz. Cada uma tem a sua ficha, com as suas notas e marcações, e as sessões ficam a cargo da instituição.", "Add the children the institution brings. Each one has their own file, with their own notes and appointments, and the sessions are billed to the institution.")}
+            action={<div style={{ display: "flex", gap: 8, justifyContent: "center" }}><button className="btn pri" onClick={addChild}><UserPlus />{L("Adicionar criança…", "Add Child…")}</button><button className="btn" onClick={linkChild}><Link2 />{L("Ligar utente existente…", "Link Existing Patient…")}</button></div>} />
+        ) : (
+          <>
+            <div className="foco-h"><h2>{L("Crianças", "Children")}</h2><button className="linkbtn" onClick={linkChild}>{L("Ligar utente existente…", "Link Existing Patient…")}</button></div>
+            <div className="rows plist">
+              {members.map((m) => {
+                const yrs = age(m.birth_date);
+                return (
+                  <div key={m.id} className="row" style={m.active ? undefined : { opacity: .6 }}>
+                    <button className="row-main" onClick={() => openPatient(m.id)}>
+                      <Avatar name={m.name} color={toneFor(ths, m.therapist_id)} />
+                      <span className="grow"><span className="t" style={{ display: "block" }}>{m.name}</span>
+                        <span className="s" style={{ display: "block" }}>{[`n.º ${m.number}`, yrs != null ? L(`${yrs} anos`, `${yrs} years`) : null, m.therapist_name, m.bill_to_institution ? null : L("paga a família", "family pays"), m.active ? null : L("inativo", "inactive")].filter(Boolean).join(" · ")}</span></span>
+                      <span className="nx s">{m.next_at ? <span title={L("Próxima marcação", "Next appointment")}><CalendarClock size={12} aria-hidden="true" className="nx-ic" /><span className="sr-only">{L("Próxima marcação: ", "Next appointment: ")}</span>{relWhen(m.next_at, lang)}</span> : <span className="muted">{L("Sem marcações", "Nothing booked")}</span>}</span>
+                    </button>
+                    <button className="btn icon sm more" aria-label={L(`Mais ações para ${m.name}`, `More actions for ${m.name}`)} onClick={(e) => rowMenu(e, m)}><MoreHorizontal /></button>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="small muted" style={{ marginTop: 10 }}>{L("As notas e a anamnese ficam na ficha de cada criança. A instituição só vê o que deve.", "Notes and anamnesis stay on each child’s file. The institution’s file only shows what it owes.")}</p>
+          </>
+        ))}
+        {view === "pay" && <Payments pid={p.id} patient={p} institution />}
+        {view === "docs" && <section aria-label={L("Documentos", "Documents")}><Documents f={f} /></section>}
+      </div>
+    </Layout>
+  );
+}
+
+/** Link a patient who already has a file to an institution. */
+function LinkChild({ inst, name, taken }: { inst: string; name: string; taken: Set<string> }) {
+  const { L, toast } = useApp();
+  const [pid, setPid] = useState("");
+  const [bill, setBill] = useState(true);
+  return (
+    <Sheet title={L("Ligar utente existente", "Link Existing Patient")} sub={L(`Para crianças que já têm ficha e vêm com ${name}.`, `For children who already have a file and come with ${name}.`)}
+      action={L("Ligar", "Link")} disabled={!pid}
+      onAction={async () => { await api("PATCH", `/patients/${pid}`, { institution_id: inst, bill_to_institution: bill }); toast(L("Ligado à instituição", "Linked to the institution")); }}>
+      <Field label={L("Utente", "Patient")}><PatientPicker value={pid} label={L("Utente", "Patient")} kind="person" exclude={taken} autoFocus onChange={(p) => setPid(p?.id ?? "")} /></Field>
+      <Field label={L("Quem paga as sessões", "Who pays for sessions")}>
+        <select className="input" value={bill ? "inst" : "self"} onChange={(e) => setBill(e.target.value === "inst")}>
+          <option value="inst">{name}</option>
+          <option value="self">{L("A família ou o próprio", "The family or the patient")}</option>
+        </select>
+      </Field>
+    </Sheet>
   );
 }
 

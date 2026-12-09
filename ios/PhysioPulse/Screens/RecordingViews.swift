@@ -186,6 +186,13 @@ struct LinkRecordingSheet: View {
         return today.filter { $0.patientId == p.id || ($0.attendees ?? []).contains { $0.patientId == p.id } }
     }
 
+    private func sessionLabel(_ a: Appointment) -> String {
+        let start: Date = Dates.parse(a.startsAt) ?? Date()
+        let time: String = Fmt.time(start)
+        let kind: String = Fmt.kind(a.kind)
+        return time + " · " + kind
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -198,7 +205,7 @@ struct LinkRecordingSheet: View {
                         Section(L("Sessão de hoje", "Today’s Session")) {
                             Picker(L("Sessão", "Session"), selection: $appointmentId) {
                                 Text(L("Nenhuma", "None")).tag(String?.none)
-                                ForEach(sessions) { a in Text("\(Fmt.time(Dates.parse(a.startsAt) ?? Date())) · \(Fmt.kind(a.kind))").tag(Optional(a.id)) }
+                                ForEach(sessions) { a in Text(sessionLabel(a)).tag(Optional(a.id)) }
                             }
                             .pickerStyle(.inline)
                             .labelsHidden()

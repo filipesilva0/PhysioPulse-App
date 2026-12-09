@@ -113,6 +113,12 @@ pub async fn create_in(tx: &mut Transaction<'_, Postgres>, a: &Auth, r: &NewAppo
     if matches!(r.kind.as_str(), "session" | "assessment" | "home") && r.patient_id.is_none() {
         return Err(AppError::BadRequest("Choose the patient."));
     }
+    if let Some(pid) = r.patient_id {
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM patients WHERE id = $1").bind(pid).fetch_optional(&mut **tx).await?;
+        if kind.as_deref() == Some("institution") {
+            return Err(AppError::BadRequest("Book each child on their own file, not the institution’s."));
+        }
+    }
     if r.kind != "block" && r.therapist_id.is_none() {
         return Err(AppError::BadRequest("Choose the therapist."));
     }
@@ -312,6 +318,10 @@ pub async fn add_attendee(State(s): State<AppState>, a: Auth, Path(id): Path<Uui
     }
     if n >= cap.unwrap_or(0) as i64 {
         return Err(AppError::Conflict("This class is full."));
+    }
+    let pk: Option<String> = sqlx::query_scalar("SELECT kind FROM patients WHERE id = $1").bind(r.patient_id).fetch_optional(&mut *tx).await?;
+    if pk.as_deref() == Some("institution") {
+        return Err(AppError::BadRequest("Book each child on their own file, not the institution’s."));
     }
     sqlx::query("INSERT INTO class_attendees (appointment_id, patient_id) VALUES ($1, $2)").bind(id).bind(r.patient_id).execute(&mut *tx).await?;
     tx.commit().await?;
