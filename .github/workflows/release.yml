@@ -107,10 +107,10 @@ jobs:
 
       - run: npm ci
 
-      # The Mac build carries the on-device AI module (claude/LOCAL_AI.md). Only the build sources are
-      # fetched here; the models stay on each Mac (they're downloaded there by the same script).
-      - name: On-device AI sources (Mac)
-        if: matrix.name == 'macos'
+      # Both builds carry the on-device AI module (claude/LOCAL_AI.md): Metal on the Mac, the CPU on Windows
+      # (since 0.25.0). Only the build sources are fetched here; the models stay on each computer, in the folder
+      # chosen in Settings › Local AI.
+      - name: On-device AI sources
         shell: bash
         run: |
           command -v cmake >/dev/null || brew install cmake
@@ -137,7 +137,7 @@ jobs:
           if [[ "${{ matrix.name }}" == "macos" ]]; then
             extra=(--config src-tauri/tauri.local-ai.conf.json --bundles app,dmg)
           else
-            extra=(--bundles nsis)
+            extra=(--features local-ai --config src-tauri/tauri.windows-ai.conf.json --bundles nsis)
           fi
           npx tauri build --target ${{ matrix.target }} "${extra[@]}" --config ci-release.conf.json
 
@@ -158,6 +158,19 @@ jobs:
           "$app/Contents/MacOS/physiopulse" > launch.log 2>&1 &
           pid=$!; sleep 15
           if kill -0 $pid 2>/dev/null; then kill $pid; echo "Started and kept running for 15 s."; else cat launch.log; echo "::error::The Mac app quit at launch."; exit 1; fi
+
+      # The Windows app must start with its AI library: physiopulse_ai.dll beside the .exe, in the installer too
+      # (tauri.windows-ai.conf.json). Without it Windows refuses to open the app at all.
+      - name: Launch check (Windows)
+        if: matrix.name == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rel=src-tauri/target/${{ matrix.target }}/release
+          ls -la "$rel"/physiopulse_ai.dll src-tauri/native/dist/physiopulse_ai.dll
+          "$rel/physiopulse.exe" > launch.log 2>&1 &
+          pid=$!; sleep 15
+          if kill -0 $pid 2>/dev/null; then kill $pid || true; echo "Started and kept running for 15 s."; else cat launch.log; echo "::error::The Windows app quit at launch."; exit 1; fi
 
       - name: Collect and sign
         shell: bash

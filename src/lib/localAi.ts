@@ -1,32 +1,104 @@
 // On-device AI (desktop app): chat and dictation that run on this computer, through the app's own C++ module
 // (src-tauri/native, src-tauri/src/local_ai.rs). Nothing is sent to the server or anywhere else; nothing is saved.
+import { useEffect, useState } from "react";
 import { isTauri } from "./platform";
 import type { Lang } from "./ctx";
 
 export interface LocalStatus {
   /** The C++ module is in this build of the app. */
   built: boolean;
+  /** The folder the models are read from (Settings › Local AI › Models folder). */
   models_dir: string;
-  /** The chat model file found (null = not downloaded yet). */
+  /** The person picked the folder (false: the app's own). */
+  custom_dir: boolean;
+  /** The folder is there and can be read. */
+  dir_ok: boolean;
+  /** The chat model in use, as a path inside the folder (null = none in the folder). */
   chat_model: string | null;
   chat_loaded: boolean;
-  /** The speech-to-text model file found (null = not downloaded yet). */
+  /** The speech-to-text model in use, as a path inside the folder (null = none in the folder). */
   stt_model: string | null;
+  /** Every chat / speech model found in the folder. */
+  chat_models: string[];
+  stt_models: string[];
+  /** The model was picked by the person (false: automatic, best first). */
+  chat_chosen: boolean;
+  stt_chosen: boolean;
+  /** "metal": the Mac's graphics chip; "cpu": the processor (Windows). */
+  engine: "metal" | "cpu";
 }
+export type ModelKind = "chat" | "stt";
 export interface LocalReply { text: string; tokens: number; model: string; seconds: number; stopped: boolean }
 export interface LocalMsg { role: "system" | "user" | "assistant"; content: string }
 
 async function core() { return import("@tauri-apps/api/core"); }
 
 // Browser preview (no Rust): a stand-in so the UI can be clicked through. Nothing runs a model.
-const PREVIEW: LocalStatus = { built: true, models_dir: "~/Library/Application Support/app.physiopulse/models",
-  chat_model: "gemma-4-E4B-it-Q4_K_M.gguf", chat_loaded: false, stt_model: "ggml-large-v3.bin" };
+// `?models=empty` in the preview URL shows the first-run state (no folder chosen, nothing found).
+const previewEmpty = typeof location !== "undefined" && /[?&]models=empty/.test(location.search);
+let PREVIEW: LocalStatus = previewEmpty
+  ? { built: true, models_dir: "~/Library/Application Support/app.physiopulse/models", custom_dir: false, dir_ok: false, chat_model: null, chat_loaded: false,
+    stt_model: null, chat_models: [], stt_models: [], chat_chosen: false, stt_chosen: false, engine: "metal" }
+  : { built: true, models_dir: "/Users/filipe/Lotus/models", custom_dir: true, dir_ok: true, chat_model: "gemma-4-E4B-it-Q4_K_M.gguf", chat_loaded: false,
+    stt_model: "whisper/ggml-large-v3.bin", chat_models: ["gemma-4-E4B-it-Q4_K_M.gguf", "qwen3.5-4b-instruct-Q4_K_M.gguf"],
+    stt_models: ["whisper/ggml-large-v3.bin", "whisper/ggml-large-v3-q5_0.bin"], chat_chosen: false, stt_chosen: false, engine: "metal" };
 let previewStop = false;
+
+// Everyone who shows the status (Settings, the assistant, the dictate buttons) hears about a change at once.
+const watchers = new Set<(s: LocalStatus | null) => void>();
+const told = (s: LocalStatus | null) => { watchers.forEach((f) => f(s)); return s; };
+export function onLocalStatus(f: (s: LocalStatus | null) => void) { watchers.add(f); return () => { watchers.delete(f); }; }
 
 export async function localStatus(): Promise<LocalStatus | null> {
   if (!isTauri) return PREVIEW;
   try { return await (await core()).invoke<LocalStatus>("local_ai_status"); } catch { return null; }
 }
+
+/** The status, kept up to date when Settings changes the folder or the models. null until known (or no module). */
+export function useLocalStatus(): LocalStatus | null {
+  const [s, set] = useState<LocalStatus | null>(null);
+  useEffect(() => {
+    let on = true;
+    void localStatus().then((x) => { if (on) set(x); });
+    const off = onLocalStatus(set);
+    return () => { on = false; off(); };
+  }, []);
+  return s;
+}
+
+/** The system's folder picker; null if the person cancelled. Rejects with {code, message}. */
+export async function chooseModelsFolder(): Promise<LocalStatus | null> {
+  if (!isTauri) {
+    PREVIEW = { ...PREVIEW, models_dir: "/Users/filipe/Lotus/models", custom_dir: true, dir_ok: true, chat_model: "gemma-4-E4B-it-Q4_K_M.gguf", stt_model: "whisper/ggml-large-v3.bin",
+      chat_models: ["gemma-4-E4B-it-Q4_K_M.gguf", "qwen3.5-4b-instruct-Q4_K_M.gguf"], stt_models: ["whisper/ggml-large-v3.bin", "whisper/ggml-large-v3-q5_0.bin"] };
+    return told(PREVIEW);
+  }
+  const s = await (await core()).invoke<LocalStatus | null>("local_ai_choose_folder");
+  return s ? told(s) : null;
+}
+
+/** Back to the app's own models folder. */
+export async function useDefaultModelsFolder(): Promise<LocalStatus | null> {
+  if (!isTauri) { PREVIEW = { ...PREVIEW, models_dir: "~/Library/Application Support/app.physiopulse/models", custom_dir: false }; return told(PREVIEW); }
+  return told(await (await core()).invoke<LocalStatus>("local_ai_default_folder"));
+}
+
+/** Which model to use; null = automatic (best first). */
+export async function setLocalModel(kind: ModelKind, file: string | null): Promise<LocalStatus | null> {
+  if (!isTauri) {
+    const list = kind === "chat" ? PREVIEW.chat_models : PREVIEW.stt_models;
+    const pick = file ?? list[0] ?? null;
+    PREVIEW = kind === "chat" ? { ...PREVIEW, chat_model: pick, chat_chosen: !!file } : { ...PREVIEW, stt_model: pick, stt_chosen: !!file };
+    return told(PREVIEW);
+  }
+  return told(await (await core()).invoke<LocalStatus>("local_ai_set_model", { kind, file }));
+}
+
+/** Opens the official download page of the recommended model in the browser. */
+export async function getModel(kind: ModelKind) { if (isTauri) await (await core()).invoke("local_ai_get_model", { kind }); else window.open(kind === "stt" ? "https://huggingface.co/ggerganov/whisper.cpp" : "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF", "_blank"); }
+
+/** The file name without its folders or extension, for showing ("whisper/ggml-large-v3.bin" → "ggml-large-v3"). */
+export const modelName = (path: string | null) => ((path ?? "").split("/").pop() ?? "").replace(/\.(gguf|bin)$/i, "");
 
 /** Answers on this computer; `onPiece` gets the answer as it's written. Rejects with {code, message}. */
 export async function localChat(messages: LocalMsg[], onPiece: (s: string) => void): Promise<LocalReply> {

@@ -316,6 +316,13 @@ async function mock(method: string, path: string, body: unknown): Promise<unknow
   if (rr !== undefined) return rr;
   const r = preview2(method, path, body, M);
   if (r !== undefined) return r;
+  // Hoje's up-next summary (8 Dec 2026): a stand-in for what this computer's model writes.
+  { const m = path.match(/^\/patients\/([^/?]+)\/summary$/);
+    if (m && method === "GET") {
+      if (getPreviewRole() === "reception") fail(403, M("Não tem acesso a isto.", "You don’t have access to this."));
+      return { text: M("62 anos, reformada. Dor cervical há 2 meses com irradiação para o braço direito; melhor desde a 4.ª sessão (dor 7→4).",
+        "62, retired. Neck pain for 2 months spreading to the right arm; better since the 4th session (pain 7→4)."), updated_at: new Date().toISOString(), stale: false };
+    } }
   switch (`${method} ${path.split("?")[0]}`) {
     case "GET /status": return { setup_needed: firstRun(), clinic: "Clínica de Fisioterapia" };
     case "POST /setup":

@@ -24,6 +24,9 @@ import { DischargeLetter, ReimbursementPack } from "../components/LetterSheets";
 import { AnonymisePatient, DeletePatient, ExportRecord } from "../components/LegalSheets";
 import { AiCard, aiOffText, useAiStatus, type AiState } from "../components/Ai";
 import { DraftCard, RecordSheet, Recordings, useRec, type RecordingDraft } from "../components/Recording";
+import { DictateButton } from "../components/LocalChat";
+import { useLocalStatus } from "../lib/localAi";
+import { writeSummary } from "../lib/summary";
 import { PortalAccess } from "../components/PortalSheets";
 import { PatientPicker } from "../components/PatientPicker";
 import { anamnesisDrafts, noteDrafts, type NoteDraft } from "../lib/drafts";
@@ -472,6 +475,7 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
   useEffect(() => { const t = setTimeout(() => autosave(true), AUTOSAVE_MS); return () => clearTimeout(t); }, [tpl, blocks, text, aiUsed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => autosave(true), []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Owner: a plain-text draft (no titles, no SOAP) from what's filled in. Nothing is saved; Use puts it in Free notes. */
+  const localAi = useLocalStatus();
   const rewrite = async () => {
     setRw({ state: "working" });
     try { const r = await api<{ text: string }>("POST", "/ai/rewrite-note", { patient_id: pid, template: tname(tpl), blocks, text, lang }); setRw({ state: "done", result: r.text }); }
@@ -496,6 +500,8 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
       const id = await saveDraft();
       const r = await api<{ document_id: string | null }>("POST", `/notes/${id}/sign`);
       reset();
+      // A new summary for Hoje's up-next card, written in the background by this computer's model (8 Dec 2026).
+      if (canAi) void writeSummary(pid, lang);
       if (r.document_id) toast(L("Nota assinada e guardada em PDF no arquivo", "Note signed and saved as PDF in the archive"));
       else toast(L("Nota assinada. O PDF não foi guardado no arquivo do servidor.", "Note signed. The PDF couldn’t be saved in the server archive."),
         () => { api("POST", `/notes/${id}/pdf`).then(() => toast(L("PDF guardado no arquivo", "PDF saved in the archive"))).catch((e) => toast(isErr(e) ? e.message : String(e))); },
@@ -528,7 +534,11 @@ function Notes({ pid, name, notes, docs, todayAppt }: { pid: string; name: strin
           )}
         </div>
         <Field label={L("Notas livres", "Free notes")}>
-          <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={L("O que foi feito, como respondeu, plano para a próxima sessão", "What you did, how they responded, plan for next session")} />
+          {/* Dictation on this computer (Whisper large-v3, built into the app, 8 Dec 2026): the words are added to the text. */}
+          <div className="dictate-field">
+            <textarea className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={L("O que foi feito, como respondeu, plano para a próxima sessão", "What you did, how they responded, plan for next session")} />
+            {canAi && <DictateButton status={localAi} disabled={busy} onText={(t) => { const v = store.current.text; setText(v.trim() ? `${v.trimEnd()} ${t}` : t); }} />}
+          </div>
         </Field>
         <div className="note-bar">
           {canAi && <button className="btn ai" onClick={rewrite} disabled={busy || empty || rw.state === "working" || (!!ai.data && !ai.data.available)}><Sparkles />{L("Reescrever com IA", "Rewrite with AI")}</button>}
