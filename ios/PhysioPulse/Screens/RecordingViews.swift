@@ -186,10 +186,16 @@ struct LinkRecordingSheet: View {
         return today.filter { $0.patientId == p.id || ($0.attendees ?? []).contains { $0.patientId == p.id } }
     }
 
+    private var recordedLabel: String {
+        let when: String = Fmt.when(Dates.parse(recording.createdAt) ?? Date())
+        let length: String = Fmt.minutes(recording.seconds ?? 0)
+        return L("Gravação de " + when + ", " + length, "Recorded " + when + ", " + length)
+    }
+
     private func sessionLabel(_ a: Appointment) -> String {
         let start: Date = Dates.parse(a.startsAt) ?? Date()
         let time: String = Fmt.time(start)
-        let kind: String = Fmt.kind(a.kind)
+        let kind: String = Labels.kind(a.kind)
         return time + " · " + kind
     }
 
@@ -229,8 +235,7 @@ struct LinkRecordingSheet: View {
                             }
                         }
                     } header: {
-                        Text(L("Gravação de \(Fmt.when(Dates.parse(recording.createdAt) ?? Date())), \(Fmt.minutes(recording.seconds ?? 0))",
-                               "Recorded \(Fmt.when(Dates.parse(recording.createdAt) ?? Date())), \(Fmt.minutes(recording.seconds ?? 0))")).textCase(nil)
+                        Text(recordedLabel).textCase(nil)
                     }
                 }
                 }
