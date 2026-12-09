@@ -7,7 +7,7 @@ Owner: "everything should be editable", can't remove duplicate payments, can't s
 - App: shared payment menu (Editar, Fatura, Apagar/Anular, Repor) in Finanças and the patient file; Em que sessão vai…; Como paga lists every price; Preços: Preço habitual, Apagar…; Salários: owner row = month result.
 - iPhone 1.2.0: record button for today or past sessions (booked or done); Gravação rápida + Gravações por associar in Hoje; recorder restarts its audio engine after interruptions/route changes so locked-screen recording keeps going.
 - **Proof:** `tsc` clean, `build` + `build:preview`, server `cargo build`; e2e_editable 62/62, e2e_phase3, e2e_plans, e2e_phasec, e2e.py, e2e_recording all pass; `ios.yml` builds; screenshots light and dark in `/mnt/project-files/editable-finances/`. **Not verified:** locked-screen recording on a real iPhone.
-- **Deploy:** `server-installers/install-physiopulse-0.28.0-website-0.3.0.sh` (needed before app 0.25.0 / iPhone 1.2.0 features work).
+- **Deploy:** `server-installers/install-physiopulse-0.28.0-website-0.3.2.sh` (needed before app 0.25.0 / iPhone 1.2.0 features work).
 
 ## 2026-12-08 — Anamnese redesign (app 0.25.0, server 0.28.0)
 Owner: the Anamnese is "wildly incomplete" and wants it redesigned (and later a Questionários page). Proposal with mockups: Claude Doc https://claude.ai/artifact/MsdqZWRod7ZHwmsZnkpJhe, `/mnt/project-files/anamnese-forms/`. Owner chose "Only the Anamnese for now" (DECISIONS 8 Dec).
@@ -15,7 +15,7 @@ Owner: the Anamnese is "wildly incomplete" and wants it redesigned (and later a 
 - Server: migration 0026 (`template`, `details` JSONB object), validation in `put_anamnesis` (template adult|child, details an object ≤ 64 KB), `anamnesis::lines()` used by the record export (legal.rs) and the assistant's `open_patient`; letters use the shared region/symptom words.
 - **Proof:** `tsc` clean, `build` + `build:preview`, server `cargo test` 71 (new: old and new shapes read), `e2e.py`, `e2e_phase2.py` (6 new anamnesis checks), `e2e_legal.py`, `e2e_letters.py`, `e2e_agent.py` all pass on fresh databases; screenshots light and dark in `/mnt/project-files/anamnese-forms/app/`.
 - **Not done (later, owner's choice):** the Questionários page and questionnaire suggestions from the regions. Not checked: the iPhone shows red-flag keys as written (it did before too).
-- **Deploy:** server installer `server-installers/install-physiopulse-0.28.0-website-0.3.0.sh`, then app 0.25.0.
+- **Deploy:** server installer `server-installers/install-physiopulse-0.28.0-website-0.3.2.sh`, then app 0.25.0.
 
 ## 2026-12-08 — Institutions with several children (app 0.25.0, server 0.28.0, iPhone 1.2.0)
 Owner: "not all the patients i have are actual patients, some are institutions with multiple kids coming to me". Model (DECISIONS 8 Dec): an institution is a row in `patients` with `kind = 'institution'` (migration 0027); a child has `institution_id` and `bill_to_institution` (default on).
@@ -23,7 +23,7 @@ Owner: "not all the patients i have are actual patients, some are institutions w
 - Desktop: PatientDetails Pessoa/Instituição, Instituição + Quem paga; `InstitutionFile` (Crianças, Pagamentos, Documentos; Adicionar criança…, Ligar utente existente…); the child's header names the institution; the child's Pagamentos says who pays; Utentes filter and building avatar; booking pickers only show people.
 - iPhone 1.2.0: list shows institutions (building symbol, number of children) and each child's institution; an institution's file shows contacts and its children; a child's file links to the institution; no note button on an institution.
 - **Proof:** `tsc` clean, `build` and `build:preview`; server `cargo test` 70; `e2e.py` 30/30; new `e2e_institutions.py` ALL PASSED (45 checks); `e2e_phase2`, `e2e_phase3`, `e2e_plans`, `e2e_phaseb`, `e2e_legal` ALL PASSED. Screenshots light and dark in `/mnt/project-files/institutions/`. iPhone: `ios.yml` on the branch.
-- **Deploy:** server installer `server-installers/install-physiopulse-0.28.0-website-0.3.0.sh`, then the app update.
+- **Deploy:** server installer `server-installers/install-physiopulse-0.28.0-website-0.3.2.sh`, then the app update.
 
 ## 2026-12-08 — One palette for every app and the website (website 0.3.2, app sign-in)
 Owner: dark mode not pitch black, then not the green-tinted #141916 (picked graphite like the Mac), then "everything has to be concordant" and the Mac's green over sage (DECISIONS 8 Dec). Website `site.css`: Foco green #1E7F4E / #4FD18B, Mac neutrals, graphite dark (#1E1E1F, rows #2A2A2C, fields #323234). Desktop `foco.css`: the sign-in's dark paper is graphite (was #171B1A). The iPhone thread was told the same values. Ships in the combined update (owner: one big update; the release thread builds the installer). Proof: website `cargo test` 13/13, screenshots light/dark of the Mac app next to the website.

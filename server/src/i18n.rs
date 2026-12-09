@@ -454,6 +454,20 @@ pub const PT: &[(&str, &str)] = &[
      "Esta marcação ainda não começou. Marque-a quando acontecer."),
     ("Choose a day from tomorrow and within the next two months.",
      "Escolha um dia a partir de amanhã e nos próximos dois meses."),
+    // 8 Dec 2026: everything editable (payments, prices, packages, quick recordings).
+    ("This recording already belongs to a patient.", "Esta gravação já está associada a um utente."),
+    ("Choose a price from the price list.", "Escolha um preço da tabela de preços."),
+    ("That’s more sessions than the package has.", "São mais sessões do que as do pacote."),
+    ("Enter how many sessions were already done.", "Indique quantas sessões já foram feitas."),
+    ("Only a package counts its sessions.", "Só um pacote conta as sessões."),
+    ("Enter the amount.", "Indique o valor."),
+    ("This product has been sold or is someone’s price, so it stays in the records. Take it off sale instead.",
+     "Este produto já foi vendido ou é o preço de um utente, por isso fica nos registos. Retire-o de venda."),
+    ("This payment has an invoice, so it can’t be changed. Void it and record it again.",
+     "Este pagamento tem fatura, por isso não pode ser alterado. Anule-o e registe-o de novo."),
+    ("This payment has an invoice, so it can’t be deleted. Void it instead.",
+     "Este pagamento tem fatura, por isso não pode ser apagado. Anule-o."),
+    ("This payment isn’t voided.", "Este pagamento não está anulado."),
 ];
 
 /// The Portuguese for a server message, if there is one.
