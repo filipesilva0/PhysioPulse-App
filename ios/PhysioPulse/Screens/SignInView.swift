@@ -179,7 +179,7 @@ struct SignInView: View {
                     focus = nil
                 }
                 .fontWeight(.semibold)
-                .tint(Theme.sage)
+                .tint(Theme.accent)
                 .frame(minHeight: 44)
                 .disabled(busy)
             }
@@ -301,9 +301,9 @@ struct SignInView: View {
                         Label(L("Adicionar à app de autenticação", "Add to Authenticator App"), systemImage: "key.viewfinder")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(Capsule().strokeBorder(Theme.sage, lineWidth: 1.5))
+                            .background(Capsule().strokeBorder(Theme.accent, lineWidth: 1.5))
                     }
-                    .tint(Theme.sage)
+                    .tint(Theme.accent)
                 }
                 VStack(spacing: 4) {
                     Text(L("Ou copie a chave", "Or copy the key")).font(.footnote).foregroundStyle(.secondary)
@@ -604,7 +604,7 @@ struct LockView: View {
             .disabled(model.gate == .unlocking)
             Button(L("Entrar com outra conta", "Use Another Account")) { askSignOut = true }
                 .font(.subheadline.weight(.semibold))
-                .tint(Theme.sage)
+                .tint(Theme.accent)
                 .frame(minHeight: 44)
                 .padding(.top, 12)
                 .confirmationDialog(L("Entrar com outra conta?", "Sign in with another account?"), isPresented: $askSignOut, titleVisibility: .visible) {
