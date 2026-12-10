@@ -178,6 +178,11 @@ pub async fn create_in(tx: &mut Transaction<'_, Postgres>, a: &Auth, r: &NewAppo
         .bind(r.title.trim()).bind(r.color.trim()).bind(r.address.trim()).bind(r.travel_minutes)
         .bind(if r.kind == "class" { r.capacity } else { None }).bind(r.admin_note.trim()).bind(a.staff.id)
         .execute(&mut **tx).await?;
+    // Booking someone who was discharged brings their file back to the list (10 Dec 2026).
+    if let Some(p) = r.patient_id {
+        sqlx::query("UPDATE patients SET active = TRUE, discharged_on = NULL, updated_at = now() WHERE id = $1 AND NOT active AND anonymised_at IS NULL AND deleted_at IS NULL")
+            .bind(p).execute(&mut **tx).await?;
+    }
     let o = check_overlaps(tx, &ids, r.allow_overlap || r.kind == "block").await?;
     Ok((ids, series_id, o))
 }
@@ -215,8 +220,11 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
             return Err(AppError::BadRequest("Mark appointments as done or missed one at a time."));
         }
     }
-    if body.contains_key("charge_waived") && a.staff.role != "owner" {
+    if (body.contains_key("charge_waived") || body.contains_key("charge_cents")) && a.staff.role != "owner" {
         return Err(AppError::Forbidden);
+    }
+    if body.contains_key("charge_cents") && scope != "one" {
+        return Err(AppError::BadRequest("Change the price of one appointment at a time."));
     }
     let mut tx = s.pool.begin().await?;
     let row: Option<(Option<Uuid>, Option<Uuid>, String)> = sqlx::query_as("SELECT series_id, patient_id, kind FROM appointments WHERE id = $1 FOR UPDATE")
@@ -241,6 +249,32 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
         _ => return Err(AppError::BadRequest("Choose which appointments to change.")),
     };
 
+    // The type of visit and who it's for (10 Dec 2026: "booked on the wrong person", "it was a home visit").
+    const PATIENT_KINDS: &[&str] = &["session", "assessment", "home"];
+    let new_kind = body.get("kind").and_then(Value::as_str).filter(|k| *k != kind);
+    if let Some(k) = new_kind {
+        if !PATIENT_KINDS.contains(&k) || !PATIENT_KINDS.contains(&kind.as_str()) {
+            return Err(AppError::BadRequest("Only a session, assessment or home visit can change to another of those."));
+        }
+    }
+    let new_patient = match body.get("patient_id") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(serde_json::from_value::<Uuid>(v.clone()).map_err(|_| AppError::BadRequest("Choose the patient."))?).filter(|p| Some(*p) != patient),
+    };
+    if let Some(p) = new_patient {
+        if !PATIENT_KINDS.contains(&kind.as_str()) {
+            return Err(AppError::BadRequest("Choose the patient."));
+        }
+        let ok: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM patients WHERE id = $1 AND anonymised_at IS NULL AND deleted_at IS NULL AND kind = 'person'")
+            .bind(p).fetch_optional(&mut *tx).await?;
+        ok.ok_or(AppError::BadRequest("Choose the patient."))?;
+    }
+    if new_kind.is_some() || new_patient.is_some() {
+        sqlx::query("UPDATE appointments SET kind = COALESCE($2, kind), patient_id = COALESCE($3, patient_id),
+                            prescription_id = CASE WHEN $3::uuid IS NULL THEN prescription_id END,
+                            plan_id = CASE WHEN $3::uuid IS NULL THEN plan_id END WHERE id = ANY($1)")
+            .bind(&ids).bind(new_kind).bind(new_patient).execute(&mut *tx).await?;
+    }
     // Fields that apply to every appointment in scope.
     let (mut parts, mut binds) = sets(&body, APPT_FIELDS, 2)?;
     if let Some(st) = status {
@@ -284,8 +318,25 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
         q.execute(&mut *tx).await?;
     }
     // Phase 3: what it used and costs.
+    let (home_without_address,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM appointments WHERE id = ANY($1) AND kind = 'home' AND btrim(address) = '')")
+        .bind(&ids).fetch_one(&mut *tx).await?;
+    if home_without_address && (new_kind.is_some() || body.contains_key("address")) {
+        return Err(AppError::BadRequest("Add the address of the home visit."));
+    }
     if let Some(st) = status {
         super::money::on_status(&mut tx, &ids, st).await?;
+    } else if let Some(v) = body.get("charge_cents") {
+        // The owner sets what this one visit costs (instead of the package or the usual price).
+        let c = v.as_i64().filter(|c| (0..=1_000_000).contains(c)).ok_or(AppError::BadRequest("Check the price."))?;
+        let n = sqlx::query("UPDATE appointments SET charge_cents = $2, plan_id = NULL WHERE id = $1 AND status = 'done' AND patient_id IS NOT NULL")
+            .bind(id).bind(c as i32).execute(&mut *tx).await?.rows_affected();
+        if n == 0 {
+            return Err(AppError::BadRequest("Only a visit marked as done has a price."));
+        }
+    } else if new_kind.is_some() || new_patient.is_some() {
+        for x in &ids {
+            super::money::apply_done(&mut tx, *x, true).await?;
+        }
     } else if body.contains_key("plan_id") {
         for x in &ids {
             super::money::apply_done(&mut tx, *x, false).await?;
@@ -330,11 +381,39 @@ pub async fn add_attendee(State(s): State<AppState>, a: Auth, Path(id): Path<Uui
 }
 
 #[derive(Deserialize)]
-pub struct AttendedReq { attended: Option<bool> }
+pub struct AttendedReq {
+    #[serde(default, deserialize_with = "present")] attended: Option<Option<bool>>,
+    /// Owner (10 Dec 2026): don't charge this attendance, or charge another amount.
+    charge_waived: Option<bool>, charge_cents: Option<i64>,
+}
+
+/// Tells `"attended": null` (not marked) apart from no `attended` at all.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<bool>>, D::Error> {
+    Ok(Some(Option::<bool>::deserialize(d)?))
+}
 
 pub async fn set_attended(State(s): State<AppState>, a: Auth, Path((id, pid)): Path<(Uuid, Uuid)>, Json(r): Json<AttendedReq>) -> ApiResult<Json<Value>> {
     let mut tx = s.pool.begin().await?;
-    if r.attended.is_some() {
+    if r.charge_waived.is_some() || r.charge_cents.is_some() {
+        if a.staff.role != "owner" {
+            return Err(AppError::Forbidden);
+        }
+        let c = match r.charge_cents { None => None, Some(c) if (0..=1_000_000).contains(&c) => Some(c as i32), _ => return Err(AppError::BadRequest("Check the price.")) };
+        let n = sqlx::query("UPDATE class_attendees SET charge_waived = COALESCE($3, charge_waived), charge_cents = COALESCE($4, charge_cents),
+                                    plan_id = CASE WHEN $4::int IS NULL THEN plan_id END
+                             WHERE appointment_id = $1 AND patient_id = $2 AND attended")
+            .bind(id).bind(pid).bind(r.charge_waived).bind(c).execute(&mut *tx).await?.rows_affected();
+        if n == 0 {
+            return Err(AppError::BadRequest("Only someone who came to the class has a price."));
+        }
+        if r.attended.is_none() {
+            tx.commit().await?;
+            auth::log(&s.pool, Some(a.staff.id), "class.charge", Some(("patient", pid.to_string())), &a.device, &id.to_string()).await;
+            return Ok(Json(json!({ "ok": true })));
+        }
+    }
+    let attended = r.attended.flatten();
+    if attended.is_some() {
         let (future,): (bool,) = sqlx::query_as("SELECT COALESCE((SELECT starts_at > now() + interval '15 minutes' FROM appointments WHERE id = $1), FALSE)")
             .bind(id).fetch_one(&mut *tx).await?;
         if future {
@@ -342,12 +421,12 @@ pub async fn set_attended(State(s): State<AppState>, a: Auth, Path((id, pid)): P
         }
     }
     let n = sqlx::query("UPDATE class_attendees SET attended = $3 WHERE appointment_id = $1 AND patient_id = $2")
-        .bind(id).bind(pid).bind(r.attended).execute(&mut *tx).await?.rows_affected();
+        .bind(id).bind(pid).bind(attended).execute(&mut *tx).await?.rows_affected();
     if n == 0 {
         return Err(AppError::NotFound);
     }
     // Phase 3: a class credit or the drop-in price.
-    super::money::on_attended(&mut tx, id, pid, r.attended).await?;
+    super::money::on_attended(&mut tx, id, pid, attended).await?;
     tx.commit().await?;
     auth::log(&s.pool, Some(a.staff.id), "class.attendance", Some(("patient", pid.to_string())), &a.device, &id.to_string()).await;
     Ok(Json(json!({ "ok": true })))
@@ -540,7 +619,7 @@ const ALERTS_SQL: &str = "
                                    'remaining', pr.sessions_total - u.used, 'valid_until', pr.valid_until)), '[]')
         FROM prescriptions pr JOIN patients p ON p.id = pr.patient_id,
              LATERAL (SELECT count(*) FILTER (WHERE status = 'done') AS used FROM appointments WHERE prescription_id = pr.id) u
-        WHERE p.active AND pr.sessions_total - u.used > 0
+        WHERE p.active AND pr.ended_on IS NULL AND pr.sessions_total - u.used > 0
           AND (pr.sessions_total - u.used <= 2 OR pr.valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 14)),
     'worse_scores', CASE WHEN $1 THEN (SELECT COALESCE(json_agg(json_build_object('patient_id', p.id, 'name', p.name, 'test_code', x.test_code,
                                    'score', x.score, 'previous', x.prev, 'taken_on', x.taken_on)), '[]')
@@ -551,3 +630,34 @@ const ALERTS_SQL: &str = "
         WHERE p.active AND x.taken_on >= CURRENT_DATE - 30 AND x.prev IS NOT NULL
           AND ((x.higher_is_worse AND x.score > x.prev) OR (NOT x.higher_is_worse AND x.score < x.prev))) END
   )";
+
+// ───────── A tratar: put off or hide an item (10 Dec 2026) ─────────
+
+/// Everyone: the items this person put off (until a day) or hid (until = null). Keys are made by the app.
+pub async fn snoozes(State(s): State<AppState>, a: Auth) -> ApiResult<Json<Value>> {
+    let (v,): (Value,) = sqlx::query_as(
+        "SELECT COALESCE(json_agg(json_build_object('key', key, 'until', until)), '[]') FROM attention_snoozes
+         WHERE staff_id = $1 AND (until IS NULL OR until > (now() AT TIME ZONE $2)::date)")
+        .bind(a.staff.id).bind(tz()).fetch_one(&s.pool).await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub struct SnoozeReq { key: String, until: Option<String>, #[serde(default)] clear: bool }
+
+/// Everyone: put an item off until a day, hide it (no day), or bring it back (`clear`).
+pub async fn snooze(State(s): State<AppState>, a: Auth, Json(r): Json<SnoozeReq>) -> ApiResult<Json<Value>> {
+    let key = r.key.trim();
+    if key.is_empty() || key.len() > 200 {
+        return Err(AppError::BadRequest("Choose what to put off."));
+    }
+    if r.clear {
+        sqlx::query("DELETE FROM attention_snoozes WHERE staff_id = $1 AND key = $2").bind(a.staff.id).bind(key).execute(&s.pool).await?;
+    } else {
+        sqlx::query("INSERT INTO attention_snoozes (staff_id, key, until) VALUES ($1, $2, NULLIF($3, '')::date)
+                     ON CONFLICT (staff_id, key) DO UPDATE SET until = EXCLUDED.until, created_at = now()")
+            .bind(a.staff.id).bind(key).bind(r.until.unwrap_or_default()).execute(&s.pool).await
+            .map_err(|_| AppError::BadRequest("Choose the day."))?;
+    }
+    Ok(Json(json!({ "ok": true })))
+}

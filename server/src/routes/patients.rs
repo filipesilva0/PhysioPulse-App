@@ -34,6 +34,8 @@ const PATIENT_FIELDS: &[(&str, K)] = &[
     ("therapist_id", K::Opt("uuid")),
     ("admin_note", K::Text),
     ("active", K::Req("boolean")),
+    // Seen at home: new bookings start as a home visit at their address (10 Dec 2026).
+    ("seen_at_home", K::Req("boolean")),
     // "Como paga": a per-visit price other than the usual one (an institution's or a reduced price). Null = the usual.
     ("price_product_id", K::Opt("uuid")),
 
@@ -45,19 +47,19 @@ const PATIENT_FIELDS: &[(&str, K)] = &[
 // ───────── list, create, update ─────────
 
 #[derive(Deserialize)]
-pub struct ListQuery { q: Option<String>, include_inactive: Option<bool>, limit: Option<i64>, offset: Option<i64>, id: Option<Uuid>, kind: Option<String> }
+pub struct ListQuery { q: Option<String>, include_inactive: Option<bool>, /** `active` (default), `discharged` or `all` (10 Dec 2026) */ status: Option<String>, limit: Option<i64>, offset: Option<i64>, id: Option<Uuid>, kind: Option<String> }
 
 /// Everyone: the patient list (contacts only). Search by name, number, phone, email or NIF.
 pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
     let term = q.q.unwrap_or_default().trim().to_lowercase();
     let row: (Value,) = sqlx::query_as(
         "SELECT COALESCE(json_agg(x ORDER BY lower(x.name)), '[]') FROM (
-           SELECT p.id, p.number, p.name, p.birth_date, p.phone, p.email, p.active, p.therapist_id,
+           SELECT p.id, p.number, p.name, p.birth_date, p.phone, p.email, p.active, p.discharged_on, p.seen_at_home, p.therapist_id,
                   st.name AS therapist_name, p.kind, p.institution_id, inst.name AS institution_name,
                   CASE WHEN p.kind = 'institution' THEN (SELECT count(*) FROM patients m WHERE m.institution_id = p.id AND m.deleted_at IS NULL AND m.active) END AS members,
                   (SELECT min(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'booked' AND ap.starts_at > now()) AS next_at,
                   (SELECT max(ap.starts_at) FROM appointments ap WHERE ap.patient_id = p.id AND ap.status = 'done') AS last_at,
-                  (SELECT json_build_object('name_pt', pp.name_pt, 'name_en', pp.name_en, 'kind', pp.kind, 'status', pp.status, 'sessions', pp.sessions,
+                  (SELECT json_build_object('name_pt', pp.name_pt, 'name_en', pp.name_en, 'kind', pp.kind, 'status', pp.status, 'sessions', pp.sessions, 'price_cents', pp.price_cents, 'applies_to', pp.applies_to,
                           'remaining', CASE WHEN pp.kind = 'pack' THEN pp.sessions - u.used - pp.prior_used END, 'used_month', u.used_month)
                    FROM patient_plans pp
                    CROSS JOIN LATERAL (
@@ -66,16 +68,19 @@ pub async fn list(State(s): State<AppState>, a: Auth, Query(q): Query<ListQuery>
                      FROM (SELECT ap.starts_at AS at FROM appointments ap WHERE ap.plan_id = pp.id AND ap.status = 'done'
                            UNION ALL SELECT ap.starts_at FROM class_attendees ca JOIN appointments ap ON ap.id = ca.appointment_id WHERE ca.plan_id = pp.id AND ca.attended) z) u
                    WHERE pp.patient_id = p.id AND pp.status IN ('active', 'paused')
-                   ORDER BY (pp.status = 'active') DESC, (pp.kind = 'monthly') DESC, pp.created_at DESC LIMIT 1) AS plan
+                   ORDER BY (pp.status = 'active') DESC, (pp.kind = 'per_visit') ASC, (pp.kind = 'monthly') DESC, pp.created_at DESC LIMIT 1) AS plan
            FROM patients p LEFT JOIN staff st ON st.id = p.therapist_id LEFT JOIN patients inst ON inst.id = p.institution_id
            WHERE ($1 = '' OR lower(p.name) LIKE '%' || $1 || '%' OR p.number::text = $1 OR lower(COALESCE(inst.name, '')) LIKE '%' || $1 || '%'
                   OR replace(COALESCE(p.phone,''), ' ', '') LIKE '%' || replace($1, ' ', '') || '%'
                   OR lower(COALESCE(p.email,'')) LIKE '%' || $1 || '%' OR COALESCE(p.nif,'') = replace($1, ' ', ''))
-             AND (p.active OR $2 OR $5::uuid IS NOT NULL) AND p.deleted_at IS NULL AND ($5::uuid IS NULL OR p.id = $5)
+             -- Searching also finds discharged patients (marked in the list), so a returning patient isn't given a second file.
+             AND (p.active OR $2 OR $1 <> '' OR $5::uuid IS NOT NULL OR $8 <> 'active') AND ($8 <> 'discharged' OR NOT p.active)
+             AND p.deleted_at IS NULL AND ($5::uuid IS NULL OR p.id = $5)
              AND ($7 = '' OR p.kind = $7)
            ORDER BY lower(p.name), p.number LIMIT $3 OFFSET $4) x")
         .bind(&term).bind(q.include_inactive.unwrap_or(false)).bind(q.limit.unwrap_or(500).clamp(1, 2000)).bind(q.offset.unwrap_or(0).clamp(0, 1_000_000)).bind(q.id).bind(super::schedule::tz())
         .bind(q.kind.filter(|k| k == "person" || k == "institution").unwrap_or_default())
+        .bind(q.status.filter(|k| k == "discharged" || k == "all").unwrap_or_else(|| "active".into()))
         .fetch_one(&s.pool).await?;
     // The list holds names and contacts: record that it was read (never the search text).
     let n = row.0.as_array().map(|v| v.len()).unwrap_or(0);
@@ -231,7 +236,13 @@ pub async fn update(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>, Js
     check_price(&s, &body).await?;
 
     check_institution(&s, &mut body, Some(id)).await?;
-    let found = update_row(&s.pool, "patients", id, sets(&body, PATIENT_FIELDS, 2)?, "updated_at = now()", "anonymised_at IS NULL").await?;
+    // "Dar alta" / "Reativar" (10 Dec 2026): the date shows as "Com alta desde …".
+    let extra = match body.get("active").and_then(Value::as_bool) {
+        Some(true) => "updated_at = now(), discharged_on = NULL",
+        Some(false) => "updated_at = now(), discharged_on = COALESCE(discharged_on, CURRENT_DATE)",
+        None => "updated_at = now()",
+    };
+    let found = update_row(&s.pool, "patients", id, sets(&body, PATIENT_FIELDS, 2)?, extra, "anonymised_at IS NULL").await?;
     if !found {
         return Err(AppError::NotFound);
     }
@@ -297,7 +308,7 @@ const FILE_CLINICAL: &str = ",
       'notes', (SELECT COALESCE(json_agg(json_build_object(
                     'id', n.id, 'appointment_id', n.appointment_id, 'template', n.template, 'blocks', n.blocks, 'text', n.text, 'ai_assisted', n.ai_assisted,
                     'created_at', n.created_at, 'updated_at', n.updated_at, 'created_by', n.created_by, 'created_by_name', cb.name,
-                    'signed_at', n.signed_at, 'signed_by_name', sb.name) ORDER BY n.created_at DESC), '[]')
+                    'signed_at', n.signed_at, 'signed_by_name', sb.name, 'amends_id', n.amends_id) ORDER BY n.created_at DESC), '[]')
                 FROM notes n LEFT JOIN staff cb ON cb.id = n.created_by LEFT JOIN staff sb ON sb.id = n.signed_by WHERE n.patient_id = $1),
       'tests', (SELECT COALESCE(json_agg(json_build_object(
                     'id', t.id, 'test_code', t.test_code, 'answers', t.answers, 'score', t.score, 'max_score', t.max_score,
@@ -402,9 +413,18 @@ pub async fn create_note(State(s): State<AppState>, a: Auth, Path(pid): Path<Uui
     if body.get("blocks").is_some_and(|v| !v.is_array()) {
         return Err(AppError::BadRequest("Some details aren’t in the right format. Check dates, times and numbers."));
     }
+    // A correction (retificação, 10 Dec 2026) points at the signed note of the same patient it corrects.
+    let amends = match body.get("amends_id") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let n: Uuid = serde_json::from_value(v.clone()).map_err(|_| AppError::BadRequest("Choose the note to correct."))?;
+            let ok: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM notes WHERE id = $1 AND patient_id = $2 AND signed_at IS NOT NULL").bind(n).bind(pid).fetch_optional(&s.pool).await?;
+            Some(ok.ok_or(AppError::BadRequest("Only a signed note of this patient can be corrected."))?.0)
+        }
+    };
     let id = Uuid::new_v4();
     let mut tx = s.pool.begin().await?;
-    sqlx::query("INSERT INTO notes (id, patient_id, created_by) VALUES ($1, $2, $3)").bind(id).bind(pid).bind(a.staff.id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO notes (id, patient_id, created_by, amends_id) VALUES ($1, $2, $3, $4)").bind(id).bind(pid).bind(a.staff.id).bind(amends).execute(&mut *tx).await?;
     update_row(&mut *tx, "notes", id, sets(&body, NOTE_FIELDS, 2)?, "", "").await?;
     tx.commit().await?;
     // A note written from a recording's AI draft points at it, so signing it deletes the recording.
@@ -480,7 +500,9 @@ pub async fn delete_note(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid
 // ───────── tests and questionnaires ─────────
 
 #[derive(Deserialize)]
-pub struct TestReq { test_code: String, answers: Option<Value>, #[serde(default)] score: Option<f64>, max_score: Option<f64>, higher_is_worse: Option<bool>, taken_on: Option<String> }
+pub struct TestReq { test_code: String, answers: Option<Value>, #[serde(default)] score: Option<f64>, max_score: Option<f64>, higher_is_worse: Option<bool>, taken_on: Option<String>,
+    /// Correcting a result (10 Dec 2026): the one this replaces is deleted in the same step.
+    replaces: Option<Uuid> }
 
 /// Owner/therapist: record a result. Says whether it's worse than the previous result of the same test.
 pub async fn add_test(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>, Json(r): Json<TestReq>) -> ApiResult<Json<Value>> {
@@ -499,6 +521,13 @@ pub async fn add_test(State(s): State<AppState>, a: Auth, Path(pid): Path<Uuid>,
             (sc, r.max_score, r.higher_is_worse.unwrap_or(true), json!({}))
         }
     };
+    if let Some(old) = r.replaces {
+        let n = sqlx::query("DELETE FROM test_results WHERE id = $1 AND patient_id = $2").bind(old).bind(pid).execute(&s.pool).await?.rows_affected();
+        if n == 0 {
+            return Err(AppError::NotFound);
+        }
+        auth::log(&s.pool, Some(a.staff.id), "test.corrected", subject(pid), &a.device, &old.to_string()).await;
+    }
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO test_results (id, patient_id, test_code, answers, score, max_score, higher_is_worse, taken_on, recorded_by)
@@ -527,6 +556,8 @@ pub async fn delete_test(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid
 const PRESCRIPTION_FIELDS: &[(&str, K)] = &[
     ("doctor", K::Text), ("specialty", K::Text), ("issued_on", K::Req("date")), ("sessions_total", K::Req("int")),
     ("valid_until", K::Opt("date")), ("payer", K::Text), ("document_id", K::Opt("uuid")),
+    // "Dar por terminada" (10 Dec 2026): stops counting and warning; null opens it again.
+    ("ended_on", K::Opt("date")),
 ];
 
 /// A prescription can point at its scan: a document of the same patient, filed as a prescription.
@@ -566,6 +597,23 @@ pub async fn update_prescription(State(s): State<AppState>, a: Auth, Path(id): P
     check_scan(&s, pid, &body).await?;
     update_row(&s.pool, "prescriptions", id, sets(&body, PRESCRIPTION_FIELDS, 2)?, "", "").await?;
     auth::log(&s.pool, Some(a.staff.id), "prescription.updated", subject(pid), &a.device, &changed(&body, PRESCRIPTION_FIELDS)).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Owner/therapist: delete a prescription added by mistake, while no done session counts on it.
+/// Booked appointments that pointed at it stay booked, without a prescription.
+pub async fn delete_prescription(State(s): State<AppState>, a: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    require_clinical(&a)?;
+    let pid = owner_of(&s, "prescriptions", id).await?;
+    let mut tx = s.pool.begin().await?;
+    let (used,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM appointments WHERE prescription_id = $1 AND status = 'done')").bind(id).fetch_one(&mut *tx).await?;
+    if used {
+        return Err(AppError::Conflict("Sessions already count on this prescription. End it instead."));
+    }
+    sqlx::query("UPDATE appointments SET prescription_id = NULL WHERE prescription_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM prescriptions WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    auth::log(&s.pool, Some(a.staff.id), "prescription.deleted", subject(pid), &a.device, &id.to_string()).await;
     Ok(Json(json!({ "ok": true })))
 }
 

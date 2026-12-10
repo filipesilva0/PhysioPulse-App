@@ -902,7 +902,7 @@ pub async fn approve_letter(State(s): State<AppState>, a: Auth, Path(id): Path<U
         return Err(AppError::Conflict("This letter is already approved."));
     }
     if r.discharge {
-        sqlx::query("UPDATE patients SET active = FALSE, updated_at = now() WHERE id = $1").bind(pid).execute(&mut *tx).await?;
+        sqlx::query("UPDATE patients SET active = FALSE, discharged_on = COALESCE(discharged_on, CURRENT_DATE), updated_at = now() WHERE id = $1").bind(pid).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     auth::log(&s.pool, Some(a.staff.id), "letter.approved", subject(pid), &a.device, if r.discharge { "discharged" } else { "" }).await;
