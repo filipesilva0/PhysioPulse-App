@@ -377,3 +377,7 @@ Owner: "not all the patients i have are actual patients, some are institutions w
 
 - 8 Dec 2026, later: the owner rejected the green-tinted dark ("i dont like that color at all") and picked graphite like the Mac app (website thread). the iPhone matches the website: page #1E1E1F, rows #2A2A2C, fields #323234, text #ECECEC, secondary symbols #B4B4B8, accent #9CC2A0. Released together with the "Make everything editable" batch.
 - Then (8 Dec, decision card): "everything has to be concordant, all apps and the website", and the owner picked the Mac's Foco green everywhere over sage. iPhone accent (released in 1.2.0) #1E7F4E / #4FD18B (text on it #FFFFFF / #06210F), graphite dark surfaces as above.
+
+## 10 Dec 2026 — Whisper comes with the app (no choosing)
+- "make whisper come with the app, not a choosing option" → dictation always uses Whisper large-v3 (full precision, quality over speed); the models folder is for chat models only.
+- *(Claude's call)* fetched once by the app, not packed in the installer: 2.9 GiB inside would make every in-app update a 3 GB download, and GitHub caps release files at 2 GiB. Copied from the models folder when a good copy is there, else downloaded in the background for people who can dictate, SHA-1 checked, kept across updates.
