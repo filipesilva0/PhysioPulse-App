@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Contact, ListChecks, Lock, Menu as MenuIcon, PanelLeft, Search, Settings as Gear, Sparkles, Sun, Users, Wallet } from "lucide-react";
 import { Ctx, useApp, type AppCtx, type ConfirmOpts, type CtxItem, type Lang, type Page, type Role } from "./lib/ctx";
 import { call, isMac, isTauri, ks, onNativeMenu } from "./lib/platform";
+import { getWhisper } from "./lib/localAi";
 import { api, SIGNED_OUT, setPreviewRole, type Me } from "./lib/api";
 import { version as APP_VERSION } from "../package.json";
 import { draftsFor, noteDrafts } from "./lib/drafts";
@@ -160,6 +161,9 @@ export default function App() {
     document.addEventListener("pointerdown", down);
     return () => document.removeEventListener("pointerdown", down);
   }, []);
+  // Dictation's speech model comes with the app: fetched once in the background for whoever can dictate (never on a
+  // reception computer only), copied from the models folder when it's already there (lib/localAi.ts getWhisper).
+  useEffect(() => { if (me.role !== "reception" && (me.role === "owner" || me.ai_enabled)) void getWhisper(true); }, [me.id, me.role, me.ai_enabled]);
   useEffect(() => { if (role !== "owner") setAssist(false); if (!isTauri) setPreviewRole(role); }, [role]);
   const PAGES = pagesFor(role);
   // A page this role can't use (an old #finance link, or the role changed): go to Today instead.

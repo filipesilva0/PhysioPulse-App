@@ -3,11 +3,15 @@
 //!
 //! - Nothing leaves the computer and nothing is written to disk: no prompt, answer, audio or transcript is logged
 //!   or saved.
-//! - The models are files in a folder: by default the app's data folder (`…/app.physiopulse/models`, filled by
-//!   `tools/local-ai/setup.sh`), or any folder the person picks in Settings › Local AI (8 Dec 2026: "let me point
-//!   the app to the models folder"). A `*.gguf` for chat (Gemma 4 E4B preferred), a `ggml-*.bin` for speech
-//!   (Whisper large-v3 preferred); subfolders are looked in too, and the person can pick which file to use.
-//!   The choice is kept in `local-ai.json` in the app's config folder (paths only, never any text).
+//! - Chat models are files in a folder: by default the app's data folder (`…/app.physiopulse/models`), or any folder
+//!   the person picks in Settings › Local AI (8 Dec 2026: "let me point the app to the models folder"). A `*.gguf`
+//!   (Gemma 4 E4B preferred); subfolders are looked in too, and the person can pick which file to use. The choice is
+//!   kept in `local-ai.json` in the app's config folder (paths only, never any text).
+//! - Speech comes with the app (10 Dec 2026: "make whisper come with the app, not a choosing option"): Whisper
+//!   large-v3, nothing to choose. It is too big for the installer (2.9 GiB; every in-app update would download it
+//!   again, and GitHub caps a release file at 2 GiB), so the app fetches it once by itself into its data folder
+//!   (`…/whisper/ggml-large-v3.bin`), checks it against whisper.cpp's published SHA-1, and keeps it across updates.
+//!   If the models folder already has a good copy, that is copied instead of downloaded. See [`whisper`].
 //! - A model is loaded on first use and let go after 10 idle minutes, so the RAM is free again for the rest of the
 //!   Mac (an 8–16 GB MacBook Air).
 //! - Builds without the module (Windows by default, iOS, or a Mac where setup wasn't run) still have these commands:
@@ -23,8 +27,11 @@ use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
 
 /// The chat model to use when several are in the folder, best first (see claude/LOCAL_AI.md for why).
 const PREFERRED: &[&str] = &["gemma-4-E4B-it-Q4_K_M.gguf", "gemma-4-E4B-it-Q4_0.gguf", "gemma-4-E2B-it-Q4_K_M.gguf"];
-/// The speech model, best first: quality over speed (owner, 25 Nov 2026), so the full large-v3 before turbo.
-const PREFERRED_STT: &[&str] = &["ggml-large-v3.bin", "ggml-large-v3-q8_0.bin", "ggml-large-v3-q5_0.bin", "ggml-large-v3-turbo.bin"];
+/// The speech model that comes with the app: the full large-v3, quality over speed (owner, 25 Nov 2026). The SHA-1
+/// is the one whisper.cpp publishes (native/vendor/whisper.cpp/models/README.md).
+const WHISPER_FILE: &str = "ggml-large-v3.bin";
+const WHISPER_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin";
+const WHISPER_SHA1: &str = "ad82bf6a9043ceed055076d0fd39f5f186ff8062";
 /// The longest dictation: 10 minutes of 16 kHz audio.
 const MAX_SAMPLES: usize = 16_000 * 600;
 /// Words that set the spelling (pt-PT, not pt-BR) and the clinic's vocabulary for the speech model.
@@ -50,6 +57,25 @@ struct Inner {
     stt_stop: AtomicBool,
     /// Set by `local_chat_stop`; the running answer stops at its next piece.
     stop: AtomicBool,
+    /// Getting the speech model that comes with the app.
+    whisper: Mutex<Whisper>,
+}
+
+/// Where the speech model that comes with the app is: "ready", or being fetched ("getting", then "checking"), or
+/// "missing" (not asked for yet), or "failed" (with why; asking again resumes).
+#[derive(Serialize, Clone)]
+pub struct Whisper {
+    state: &'static str,
+    done: u64,
+    total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
+}
+
+impl Default for Whisper {
+    fn default() -> Self {
+        Whisper { state: "missing", done: 0, total: 0, error: None }
+    }
 }
 
 struct Loaded<T> {
@@ -76,14 +102,14 @@ pub struct Status {
     /// The chat model file that would be used, if any (its path inside the folder).
     chat_model: Option<String>,
     chat_loaded: bool,
-    /// The speech-to-text model file that would be used, if any (its path inside the folder).
+    /// The speech model that comes with the app, once it's on this computer ("Whisper large-v3").
     stt_model: Option<String>,
-    /// Every chat model / speech model found in the folder, to choose from.
+    /// Getting it.
+    whisper: Whisper,
+    /// Every chat model found in the folder, to choose from.
     chat_models: Vec<String>,
-    stt_models: Vec<String>,
     /// The file was chosen by the person (false: picked automatically, best first).
     chat_chosen: bool,
-    stt_chosen: bool,
     /// Where the work runs: "metal" (the Mac's GPU) or "cpu".
     engine: &'static str,
 }
@@ -96,9 +122,6 @@ struct Conf {
     /// The chat model's path inside the folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat: Option<String>,
-    /// The speech model's path inside the folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stt: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -190,7 +213,7 @@ fn find_model(dir: &Path, kind: Kind, chosen: Option<&str>) -> Option<(String, b
             return Some((c.to_string(), true));
         }
     }
-    let preferred = if kind == Kind::Chat { PREFERRED } else { PREFERRED_STT };
+    let preferred: &[&str] = if kind == Kind::Chat { PREFERRED } else { &[WHISPER_FILE] };
     for name in preferred {
         if let Some(x) = all.iter().find(|x| x.rsplit('/').next() == Some(name)) {
             return Some((x.clone(), false));
@@ -203,8 +226,17 @@ fn find_chat_model(dir: &Path, conf: &Conf) -> Option<PathBuf> {
     find_model(dir, Kind::Chat, conf.chat.as_deref()).map(|(r, _)| dir.join(r))
 }
 
-fn find_stt_model(dir: &Path, conf: &Conf) -> Option<PathBuf> {
-    find_model(dir, Kind::Stt, conf.stt.as_deref()).map(|(r, _)| dir.join(r))
+/// The speech model that comes with the app, in the app's data folder (kept across updates).
+fn whisper_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("whisper").join(WHISPER_FILE))
+}
+
+/// A copy of the same file that is already on this computer (the models folder, or the app's old default folder
+/// that `tools/local-ai/setup.sh` filled), to copy instead of downloading 2.9 GiB again.
+fn whisper_elsewhere(app: &AppHandle) -> Option<PathBuf> {
+    [models_dir(app), default_dir(app)].into_iter().flatten().find_map(|dir| {
+        list_models(&dir, Kind::Stt).into_iter().find(|r| r.rsplit('/').next() == Some(WHISPER_FILE)).map(|r| dir.join(r))
+    })
 }
 
 fn unavailable() -> ApiError {
@@ -233,7 +265,11 @@ fn status(app: &AppHandle, local: &Local) -> Status {
     let conf = load_conf(app);
     let dir = models_dir(app).unwrap_or_default();
     let chat = find_model(&dir, Kind::Chat, conf.chat.as_deref());
-    let stt = find_model(&dir, Kind::Stt, conf.stt.as_deref());
+    let stt_ready = whisper_path(app).is_some_and(|p| p.is_file());
+    let mut whisper = local.inner.whisper.lock().map(|w| w.clone()).unwrap_or_default();
+    if stt_ready {
+        whisper = Whisper { state: "ready", done: 0, total: 0, error: None };
+    }
     let chat_loaded = local.inner.chat.lock().map(|c| c.is_some()).unwrap_or(false);
     Status {
         built: ffi::BUILT,
@@ -241,12 +277,11 @@ fn status(app: &AppHandle, local: &Local) -> Status {
         custom_dir: conf.folder.is_some(),
         dir_ok: std::fs::read_dir(&dir).is_ok(),
         chat_chosen: chat.as_ref().is_some_and(|c| c.1),
-        stt_chosen: stt.as_ref().is_some_and(|c| c.1),
         chat_model: chat.map(|c| c.0),
         chat_loaded,
-        stt_model: stt.map(|c| c.0),
+        stt_model: stt_ready.then(|| "Whisper large-v3".to_string()),
+        whisper,
         chat_models: list_models(&dir, Kind::Chat),
-        stt_models: list_models(&dir, Kind::Stt),
         engine: if cfg!(target_os = "macos") { "metal" } else { "cpu" },
     }
 }
@@ -259,7 +294,6 @@ pub fn local_ai_status(app: AppHandle, local: State<'_, Local>) -> Status {
 /// Lets go of loaded models (the files or folder changed).
 fn unload(local: &Local) {
     if let Ok(mut c) = local.inner.chat.lock() { *c = None; }
-    if let Ok(mut s) = local.inner.stt.lock() { *s = None; }
 }
 
 /// Settings › Local AI › Models folder › Choose…: the system's folder picker. `None` when the person cancels.
@@ -283,7 +317,6 @@ pub async fn local_ai_choose_folder(app: AppHandle, local: State<'_, Local>) -> 
     let same_as_default = default_dir(&app).is_some_and(|d| d == folder);
     conf.folder = if same_as_default { None } else { Some(folder.to_string_lossy().into_owned()) };
     conf.chat = None;
-    conf.stt = None;
     save_conf(&app, &conf)?;
     unload(&local);
     Ok(Some(status(&app, &local)))
@@ -297,11 +330,11 @@ pub fn local_ai_default_folder(app: AppHandle, local: State<'_, Local>) -> Resul
     Ok(status(&app, &local))
 }
 
-/// Settings › Local AI: which chat (`kind` "chat") or speech (`kind` "stt") model to use. `file` is a path inside
-/// the folder from the status lists; `None` goes back to choosing automatically (best first).
+/// Settings › Local AI: which chat model (`kind` "chat") to use. `file` is a path inside the folder from the status
+/// list; `None` goes back to choosing automatically (best first). The speech model comes with the app.
 #[tauri::command]
 pub fn local_ai_set_model(app: AppHandle, local: State<'_, Local>, kind: String, file: Option<String>) -> Result<Status, ApiError> {
-    let k = match kind.as_str() { "chat" => Kind::Chat, "stt" => Kind::Stt, _ => return Err(ApiError::local("invalid", "Invalid request.")) };
+    let k = match kind.as_str() { "chat" => Kind::Chat, _ => return Err(ApiError::local("invalid", "Invalid request.")) };
     let dir = models_dir(&app).ok_or_else(unavailable)?;
     if let Some(f) = &file {
         if !list_models(&dir, k).iter().any(|x| x == f) {
@@ -309,7 +342,7 @@ pub fn local_ai_set_model(app: AppHandle, local: State<'_, Local>, kind: String,
         }
     }
     let mut conf = load_conf(&app);
-    if k == Kind::Chat { conf.chat = file } else { conf.stt = file }
+    conf.chat = file;
     save_conf(&app, &conf)?;
     Ok(status(&app, &local))
 }
@@ -323,13 +356,11 @@ pub fn local_ai_open_folder(app: AppHandle) -> Result<(), ApiError> {
     open::that_detached(&dir).map_err(|_| ApiError::local("failed", "Couldn't open the folder."))
 }
 
-/// Where to get a model, opened in the browser: the official download pages (Whisper large-v3 from whisper.cpp's
-/// own repository, Gemma 4 from ggml-org). Only these two fixed addresses.
+/// Where to get a chat model, opened in the browser: the official Gemma 4 page (ggml-org). Only this fixed address.
 #[cfg(desktop)]
 #[tauri::command]
 pub fn local_ai_get_model(kind: String) -> Result<(), ApiError> {
     let url = match kind.as_str() {
-        "stt" => "https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3.bin",
         "chat" => "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF",
         _ => return Err(ApiError::local("invalid", "Invalid request.")),
     };
@@ -483,8 +514,7 @@ pub async fn local_transcribe(app: AppHandle, local: State<'_, Local>, request: 
     }
     let pcm: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).map(|x| if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 }).collect();
     let en = request.headers().get("x-lang").is_some_and(|v| v.as_bytes() == b"en");
-    let dir = models_dir(&app).ok_or_else(unavailable)?;
-    let path = find_stt_model(&dir, &load_conf(&app)).ok_or_else(|| ApiError::local("no_model", "No speech-to-text model on this computer yet."))?;
+    let path = whisper_path(&app).filter(|p| p.is_file()).ok_or_else(|| ApiError::local("no_model", "Dictation is still being set up on this computer."))?;
     let inner = local.inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = inner.stt.try_lock().map_err(|_| ApiError::local("busy", "Still transcribing the last recording."))?;
@@ -511,6 +541,155 @@ pub async fn local_transcribe(app: AppHandle, local: State<'_, Local>, request: 
     })
     .await
     .map_err(|_| ApiError::local("failed", "The recording couldn't be transcribed. Try again."))?
+}
+
+/// Gets the speech model that comes with the app, in the background, once: copied from a good copy already on this
+/// computer, else downloaded from whisper.cpp's own Hugging Face repository (resuming a cut-off download), then
+/// checked against the published SHA-1 before it is used. Progress goes out as the `local-ai-whisper` event. Asked
+/// for by the app when someone who can dictate signs in, so a reception computer never downloads it.
+#[tauri::command]
+pub fn local_ai_whisper_get(app: AppHandle, local: State<'_, Local>) -> Status {
+    if ffi::BUILT && !whisper_path(&app).is_some_and(|p| p.is_file()) {
+        let start = local.inner.whisper.lock().map(|mut w| {
+            let go = !matches!(w.state, "getting" | "checking");
+            if go {
+                *w = Whisper { state: "getting", done: 0, total: 0, error: None };
+            }
+            go
+        });
+        if start.unwrap_or(false) {
+            let a = app.clone();
+            let inner = local.inner.clone();
+            tauri::async_runtime::spawn(async move {
+                let r = whisper::get(&a, &inner).await;
+                let mut w = inner.whisper.lock().map(|w| w.clone()).unwrap_or_default();
+                match r {
+                    Ok(()) => w = Whisper { state: "ready", done: w.total, total: w.total, error: None },
+                    Err(e) => {
+                        w.state = "failed";
+                        w.error = Some(e);
+                    }
+                }
+                if let Ok(mut g) = inner.whisper.lock() {
+                    *g = w.clone();
+                }
+                let _ = a.emit("local-ai-whisper", w);
+            });
+        }
+    }
+    status(&app, &local)
+}
+
+mod whisper {
+    use super::{whisper_elsewhere, whisper_path, Inner, Whisper, WHISPER_SHA1, WHISPER_URL};
+    use sha1::{Digest, Sha1};
+    use std::io::{Read, Write};
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Emitter};
+
+    /// Short reasons, shown by the app in the person's language.
+    pub const OFFLINE: &str = "offline";
+    pub const DAMAGED: &str = "damaged";
+    pub const DISK: &str = "disk";
+
+    fn set(app: &AppHandle, inner: &Inner, f: impl FnOnce(&mut Whisper)) {
+        if let Ok(mut w) = inner.whisper.lock() {
+            f(&mut w);
+            let _ = app.emit("local-ai-whisper", w.clone());
+        }
+    }
+
+    pub fn sha1_of(p: &Path) -> Option<String> {
+        let mut f = std::fs::File::open(p).ok()?;
+        let mut h = Sha1::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = f.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+        }
+        Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    async fn check(p: &Path) -> bool {
+        let p = p.to_path_buf();
+        tauri::async_runtime::spawn_blocking(move || sha1_of(&p).as_deref() == Some(WHISPER_SHA1)).await.unwrap_or(false)
+    }
+
+    /// Downloads `url` into `part`, carrying on from what is already there when the server allows it (else from the
+    /// start). `progress(done, total)` is called at most twice a second. Returns the file's size.
+    pub async fn fetch(url: &str, part: &Path, mut progress: impl FnMut(u64, u64)) -> Result<u64, &'static str> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .user_agent("PhysioPulse")
+            .build()
+            .map_err(|_| OFFLINE)?;
+        let mut have = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+        let mut req = client.get(url);
+        if have > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+        }
+        let mut resp = req.send().await.map_err(|_| OFFLINE)?;
+        if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            return Ok(have); // already whole: the check decides
+        }
+        if !resp.status().is_success() {
+            return Err(OFFLINE);
+        }
+        let resumed = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        if !resumed {
+            have = 0;
+        }
+        let total = have + resp.content_length().unwrap_or(0);
+        progress(have, total);
+        let mut f = std::fs::OpenOptions::new().create(true).write(true).append(resumed).truncate(!resumed).open(part).map_err(|_| DISK)?;
+        let mut told = Instant::now();
+        while let Some(chunk) = resp.chunk().await.map_err(|_| OFFLINE)? {
+            f.write_all(&chunk).map_err(|_| DISK)?;
+            have += chunk.len() as u64;
+            if told.elapsed() > Duration::from_millis(500) {
+                told = Instant::now();
+                progress(have, total);
+            }
+        }
+        f.flush().map_err(|_| DISK)?;
+        progress(have, total);
+        Ok(have)
+    }
+
+    pub async fn get(app: &AppHandle, inner: &Inner) -> Result<(), &'static str> {
+        let dest = whisper_path(app).ok_or(DISK)?;
+        let dir = dest.parent().ok_or(DISK)?.to_path_buf();
+        std::fs::create_dir_all(&dir).map_err(|_| DISK)?;
+        let part = dir.join(format!("{}.part", super::WHISPER_FILE));
+
+        // A good copy already on this computer: copy it (the original stays where it is).
+        if let Some(src) = whisper_elsewhere(app) {
+            set(app, inner, |w| w.state = "checking");
+            if check(&src).await {
+                let (s, p) = (src.clone(), part.clone());
+                let copied = tauri::async_runtime::spawn_blocking(move || std::fs::copy(&s, &p)).await.map(|r| r.is_ok()).unwrap_or(false);
+                if copied && std::fs::rename(&part, &dest).is_ok() {
+                    return Ok(());
+                }
+                let _ = std::fs::remove_file(&part);
+            }
+            set(app, inner, |w| w.state = "getting");
+        }
+
+        // Download, carrying on from what an earlier try left.
+        let have = fetch(WHISPER_URL, &part, |done, total| set(app, inner, |w| { w.state = "getting"; w.done = done; w.total = total; })).await?;
+        set(app, inner, |w| { w.state = "checking"; w.done = have; });
+        if !check(&part).await {
+            let _ = std::fs::remove_file(&part);
+            return Err(DAMAGED);
+        }
+        std::fs::rename(&part, &dest).map_err(|_| DISK)
+    }
 }
 
 /// The C interface of `native/include/physiopulse_ai.h`, and safe handles around it.
@@ -711,13 +890,45 @@ mod tests {
         assert_eq!(find_chat_model(&d, &pick).unwrap().file_name().unwrap(), "a-other.gguf");
         let gone = Conf { chat: Some("missing.gguf".into()), ..Default::default() };
         assert_eq!(find_chat_model(&d, &gone).unwrap().file_name().unwrap(), "gemma-4-E4B-it-Q4_K_M.gguf");
-        assert!(find_stt_model(&d, &none).is_none());
+        assert!(list_models(&d, Kind::Stt).is_empty());
         std::fs::write(d.join("ggml-large-v3-turbo.bin"), b"").unwrap();
         std::fs::write(d.join("ggml-large-v3.bin"), b"").unwrap();
         std::fs::write(d.join("ggml-silero-v5.1.2.bin"), b"").unwrap();
-        assert_eq!(find_stt_model(&d, &none).unwrap().file_name().unwrap(), "ggml-large-v3.bin");
+        assert_eq!(find_model(&d, Kind::Stt, None).unwrap().0, "ggml-large-v3.bin");
         assert_eq!(list_models(&d, Kind::Stt), vec!["ggml-large-v3-turbo.bin", "ggml-large-v3.bin"]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn whisper_sha1() {
+        let p = std::env::temp_dir().join(format!("pp-sha1-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(whisper::sha1_of(&p).unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(WHISPER_SHA1.len(), 40);
+    }
+
+    /// The download, against a local server that honours Range (tools/local-ai/range_server.py):
+    /// PP_TEST_URL=http://127.0.0.1:8765/file cargo test --lib local_ai -- --include-ignored
+    #[test]
+    #[ignore]
+    fn whisper_fetch_resumes() {
+        let url = std::env::var("PP_TEST_URL").expect("PP_TEST_URL");
+        let part = std::env::temp_dir().join(format!("pp-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_file(&part);
+        let whole = tauri::async_runtime::block_on(whisper::fetch(&url, &part, |_, _| {})).unwrap();
+        let full = std::fs::read(&part).unwrap();
+        assert_eq!(whole as usize, full.len());
+        // Cut it short, as a lost connection would, and carry on.
+        std::fs::write(&part, &full[..full.len() / 3]).unwrap();
+        let mut seen = 0;
+        let again = tauri::async_runtime::block_on(whisper::fetch(&url, &part, |d, t| { seen += 1; assert!(d <= t); })).unwrap();
+        assert_eq!(again, whole);
+        assert_eq!(std::fs::read(&part).unwrap(), full);
+        assert!(seen > 0);
+        // Already whole: nothing more to get.
+        assert_eq!(tauri::async_runtime::block_on(whisper::fetch(&url, &part, |_, _| {})).unwrap(), whole);
+        let _ = std::fs::remove_file(&part);
     }
 
     /// End to end through the C++ module, with real models:
