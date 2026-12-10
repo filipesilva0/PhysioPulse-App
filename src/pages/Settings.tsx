@@ -20,7 +20,7 @@ import { getTheme, setTheme, type Theme } from "../lib/theme";
 import { checkForUpdate, installUpdate, onUpdateState, updateState, type UpdateState } from "../lib/updates";
 import { isRecording } from "../lib/recorder";
 import { version as APP_VERSION } from "../../package.json";
-import { chooseModelsFolder, getModel, modelName, openModelsFolder, setLocalModel, useDefaultModelsFolder, useLocalStatus, type ModelKind } from "../lib/localAi";
+import { chooseModelsFolder, getModel, modelName, openModelsFolder, getWhisper, setLocalModel, useDefaultModelsFolder, useLocalStatus } from "../lib/localAi";
 import { isMac } from "../lib/platform";
 
 type Sec = "general" | "account" | "clinic" | "schedule" | "reminders" | "consents" | "website" | "security" | "devices" | "server" | "ai" | "invoicing" | "payments";
@@ -1020,26 +1020,44 @@ export function DeviceAi() {
   if (!st?.built) return null;
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } catch (e) { toast(isErr(e) ? e.message : String(e)); } finally { setBusy(false); } };
   const shown = st.custom_dir ? st.models_dir : L("Pasta da app", "The app’s folder");
-  const model = (kind: ModelKind, icon: JSX.Element, title: string) => {
-    const list = kind === "chat" ? st.chat_models : st.stt_models;
-    const cur = kind === "chat" ? st.chat_model : st.stt_model;
-    const chosen = kind === "chat" ? st.chat_chosen : st.stt_chosen;
-    const none = kind === "chat" ? L("Nenhum modelo de conversa (.gguf) nesta pasta", "No chat model (.gguf) in this folder")
-      : L("O Whisper não está nesta pasta", "Whisper isn’t in this folder");
+  const chatRow = () => {
+    const list = st.chat_models, cur = st.chat_model, chosen = st.chat_chosen;
+    const title = L("Conversa", "Chat");
     // The file in use is always named in the description; the menu only says whether it's picked automatically.
-    const desc = !cur ? <Dot ok={false}>{none}</Dot> : <span title={cur}>{modelName(cur)}{list.length > 1 && !chosen ? L(" · o melhor desta pasta", " · the best in this folder") : ""}</span>;
+    const desc = !cur ? <Dot ok={false}>{L("Nenhum modelo de conversa (.gguf) nesta pasta", "No chat model (.gguf) in this folder")}</Dot>
+      : <span title={cur}>{modelName(cur)}{list.length > 1 && !chosen ? L(" · o melhor desta pasta", " · the best in this folder") : ""}</span>;
     return (
-      <Row icon={icon} title={title} live desc={desc}>
+      <Row icon={<MessageSquare />} title={title} live desc={desc}>
         {list.length > 1 ? (
           <select className="input sm" style={{ width: "auto", maxWidth: 260 }} aria-label={title} disabled={busy} value={chosen ? cur ?? "" : ""}
-            onChange={(e) => void run(() => setLocalModel(kind, e.target.value || null))}>
+            onChange={(e) => void run(() => setLocalModel("chat", e.target.value || null))}>
             <option value="">{L("Automático", "Automatic")}</option>
             {list.map((m) => <option key={m} value={m}>{modelName(m)}</option>)}
           </select>
-        ) : cur ? null : <button className="btn sm" onClick={() => void getModel(kind)}>{kind === "chat" ? L("Obter o Gemma 4…", "Get Gemma 4…") : L("Obter o Whisper…", "Get Whisper…")}</button>}
+        ) : cur ? null : <button className="btn sm" onClick={() => void getModel("chat")}>{L("Obter o Gemma 4…", "Get Gemma 4…")}</button>}
       </Row>
     );
   };
+  // Dictation: Whisper large-v3 comes with the app (10 Dec 2026), nothing to choose. Only its arrival is shown.
+  const w = st.whisper;
+  const gb = (b: number) => (b / 1024 ** 3).toLocaleString(L("pt-PT", "en-GB"), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const pct = w.total ? Math.floor((w.done / w.total) * 100) : 0;
+  const whyFailed = w.error === "disk" ? L("Falta espaço no disco (precisa de 3 GB).", "Not enough disk space (it needs 3 GB).")
+    : w.error === "damaged" ? L("O ficheiro chegou danificado.", "The file arrived damaged.")
+    : L("Sem ligação à internet.", "No internet connection.");
+  const sttDesc = st.stt_model ? L("Whisper large-v3 · incluído na app", "Whisper large-v3 · included with the app")
+    : w.state === "getting" ? <span>{L(`A transferir o Whisper large-v3… ${gb(w.done)} de ${gb(w.total || 2.9 * 1024 ** 3)} GB`, `Downloading Whisper large-v3… ${gb(w.done)} of ${gb(w.total || 2.9 * 1024 ** 3)} GB`)}
+        <progress className="dl-bar" max={100} value={pct} aria-label={L("Progresso", "Progress")} /></span>
+    : w.state === "checking" ? L("Whisper large-v3 · a verificar…", "Whisper large-v3 · checking…")
+    : w.state === "failed" ? <Dot ok={false}>{L(`Não foi possível transferir o Whisper. ${whyFailed}`, `Couldn’t download Whisper. ${whyFailed}`)}</Dot>
+    : L("Whisper large-v3 · transferido uma vez, na primeira utilização (2,9 GB)", "Whisper large-v3 · downloaded once, on first use (2.9 GB)");
+  const sttRow = (
+    <Row icon={<Mic />} title={L("Ditado", "Dictation")} live desc={sttDesc}>
+      {!st.stt_model && (w.state === "failed" || w.state === "missing") && (
+        <button className="btn sm" onClick={() => void run(getWhisper)}>{w.state === "failed" ? L("Tentar de novo", "Try Again") : L("Transferir agora", "Download Now")}</button>
+      )}
+    </Row>
+  );
   return (
     <>
       <div className="group-title">{isMac ? L("Neste Mac", "On this Mac") : L("Neste computador", "On this computer")}</div>
@@ -1050,13 +1068,13 @@ export function DeviceAi() {
           {st.dir_ok && <button className="btn sm" onClick={() => void run(openModelsFolder)}>{isMac ? L("Mostrar no Finder", "Show in Finder") : L("Abrir", "Open")}</button>}
           <button className="btn sm" disabled={busy} onClick={() => void run(chooseModelsFolder)}>{L("Escolher…", "Choose…")}</button>
         </Row>
-        {model("chat", <MessageSquare />, L("Conversa", "Chat"))}
-        {model("stt", <Mic />, L("Ditado", "Dictation"))}
+        {chatRow()}
+        {sttRow}
       </div>
       <p className="small muted" style={{ margin: "-6px 6px 22px" }}>
         {st.engine === "metal"
-          ? L("Corre neste Mac, no chip gráfico. Serve o assistente (Neste Mac), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Sugeridos: Gemma 4 E4B e Whisper large-v3.", "Runs on this Mac’s graphics chip. Used by the assistant (On This Mac), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. Suggested: Gemma 4 E4B and Whisper large-v3.")
-          : L("Corre no processador deste computador. Serve o assistente (Neste PC), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Sugeridos: Gemma 4 E4B e Whisper large-v3 (o q5_0 é mais rápido aqui).", "Runs on this computer’s processor. Used by the assistant (On This PC), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. Suggested: Gemma 4 E4B and Whisper large-v3 (q5_0 is faster here).")}
+          ? L("Corre neste Mac, no chip gráfico. Serve o assistente (Neste Mac), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Para conversar, sugerimos o Gemma 4 E4B.", "Runs on this Mac’s graphics chip. Used by the assistant (On This Mac), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. For chat, we suggest Gemma 4 E4B.")
+          : L("Corre no processador deste computador. Serve o assistente (Neste PC), que consulta a app como você, e o botão Ditar nas notas e no assistente. Nada sai da clínica. Para conversar, sugerimos o Gemma 4 E4B.", "Runs on this computer’s processor. Used by the assistant (On This PC), which looks things up in the app as you, and the Dictate button in notes and the assistant. Nothing leaves the clinic. For chat, we suggest Gemma 4 E4B.")}
       </p>
     </>
   );

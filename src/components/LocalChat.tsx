@@ -22,7 +22,16 @@ export function DictateButton({ status, onText, disabled }: { status: LocalStatu
     return () => clearInterval(t);
   }, [state]);
   useEffect(() => () => cancelDictation(), []);
-  if (!status?.built || !status.stt_model) return null;
+  if (!status?.built) return null;
+  // The speech model is still on its way (the app fetches it once by itself): a quiet, dimmed mic that says so.
+  if (!status.stt_model) {
+    const w = status.whisper;
+    if (w.state !== "getting" && w.state !== "checking") return null;
+    const pct = w.total ? Math.floor((w.done / w.total) * 100) : 0;
+    const wait = w.state === "checking" ? L("O ditado fica pronto daqui a pouco.", "Dictation will be ready shortly.")
+      : L(`A preparar o ditado neste computador (${pct}%). Fica pronto sozinho.`, `Getting dictation ready on this computer (${pct}%). It will be ready by itself.`);
+    return <button type="button" className="btn dictate" disabled aria-label={wait} title={wait}><Mic size={15} /></button>;
+  }
 
   const click = async () => {
     if (state === "working") { void stopTranscribing(); return; }
@@ -53,20 +62,18 @@ export function DictateButton({ status, onText, disabled }: { status: LocalStatu
   );
 }
 
-/** No model of this kind in the folder: say so plainly and offer the two ways out (point to the folder that has
- *  them, or get the recommended one). The same in the assistant and in Settings. */
-export function MissingModel({ kind, status }: { kind: "chat" | "stt"; status: LocalStatus }) {
+/** No chat model in the folder: say so plainly and offer the two ways out (point to the folder that has one, or get
+ *  the recommended one). (Speech needs nothing: it comes with the app.) */
+export function MissingModel({ kind, status }: { kind: "chat"; status: LocalStatus }) {
   const { L, toast } = useApp();
   const choose = async () => { try { await chooseModelsFolder(); } catch (e) { toast(isErr(e) ? e.message : String(e)); } };
   return (
     <div className="msg bot" role="status">
-      {kind === "chat"
-        ? (status.dir_ok ? L("A pasta dos modelos não tem nenhum modelo de conversa (.gguf). Escolha a pasta onde os tem, por exemplo a do Lotus.", "The models folder has no chat model (.gguf). Choose the folder where you keep them, such as Lotus’s.")
-          : L("Para conversar neste computador, escolha a pasta onde tem os modelos (.gguf), por exemplo a do Lotus.", "To chat on this computer, choose the folder where you keep your models (.gguf), such as Lotus’s."))
-        : L("A pasta dos modelos não tem o Whisper. Escolha a pasta onde o tem, ou descarregue o Whisper large-v3 (3,1 GB) para essa pasta.", "The models folder has no Whisper model. Choose the folder that has it, or download Whisper large-v3 (3.1 GB) into that folder.")}
+      {status.dir_ok ? L("A pasta dos modelos não tem nenhum modelo de conversa (.gguf). Escolha a pasta onde os tem, por exemplo a do Lotus.", "The models folder has no chat model (.gguf). Choose the folder where you keep them, such as Lotus’s.")
+        : L("Para conversar neste computador, escolha a pasta onde tem os modelos (.gguf), por exemplo a do Lotus.", "To chat on this computer, choose the folder where you keep your models (.gguf), such as Lotus’s.")}
       <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button className="btn sm" onClick={() => void choose()}><FolderOpen size={13} /> {L("Escolher pasta…", "Choose Folder…")}</button>
-        <button className="btn sm" onClick={() => void getModel(kind)}>{kind === "chat" ? L("Obter o Gemma 4…", "Get Gemma 4…") : L("Obter o Whisper…", "Get Whisper…")}</button>
+        <button className="btn sm" onClick={() => void getModel(kind)}>{L("Obter o Gemma 4…", "Get Gemma 4…")}</button>
       </div>
     </div>
   );

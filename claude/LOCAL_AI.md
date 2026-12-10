@@ -27,7 +27,9 @@ Considered and not chosen: Voxtral (no maintained C/C++ runtime), Granite Speech
 
 ## Privacy (CLAUDE.md rule 4)
 
-Nothing leaves the computer: no network calls, and no prompt, answer, audio or transcript logged or written to disk (llama.cpp's and whisper.cpp's logs are cut to errors). Audio is held in memory only until it is transcribed. Only `tools/local-ai/setup.sh` downloads anything (sources and model files).
+**Whisper comes with the app (10 Dec 2026, owner: "make whisper come with the app, not a choosing option").** Nothing to choose: dictation always uses the full large-v3. It is not inside the installer: at 2.9 GiB it would make every in-app update a 3 GB download, and GitHub refuses release files over 2 GiB. Instead the app gets it once, in the background, when someone who can dictate signs in (owner, or a therapist with AI on; never a reception-only computer): copied from the models folder if a good `ggml-large-v3.bin` is already there, else downloaded from whisper.cpp's own Hugging Face repository (resumes after a cut), checked against whisper.cpp's published SHA-1 (`ad82bf6a…`), and kept in `…/app.physiopulse/whisper/`, which updates don't touch. Settings › Ditado shows the progress, or why it failed with Tentar de novo; the Ditar button shows dimmed with the percentage until it's ready. That one model download is the only network call the module makes, and it carries no clinic data.
+
+Nothing leaves the computer: no network calls besides that download, and no prompt, answer, audio or transcript logged or written to disk (llama.cpp's and whisper.cpp's logs are cut to errors). Audio is held in memory only until it is transcribed. Only `tools/local-ai/setup.sh` downloads anything (sources and model files).
 
 ## Why Gemma 4 E4B (checked 25 Nov 2026)
 

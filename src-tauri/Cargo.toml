@@ -1,6 +1,6 @@
 [package]
 name = "physiopulse"
-version = "0.25.0"
+version = "0.26.0"
 description = "PhysioPulse — clinic management for Mac and Windows, and the staff iPhone app"
 edition = "2021"
 rust-version = "1.85"
@@ -24,6 +24,7 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 gethostname = "0.5"
 getrandom = "0.2"  # the device key (phase 3)
+sha1 = "0.10"  # checks the Whisper model the app fetches (local_ai.rs)
 tokio = { version = "1", features = ["time", "sync"] }
 
 # Desktop only: the window material, opening reminder links, one window per computer, in-app updates.

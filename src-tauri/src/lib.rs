@@ -152,7 +152,7 @@ fn desktop() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![app_info, set_theme, window_action, window_maximized, server::get_server, server::set_server, server::api, server::download, server::view_file, server::remembered_account, server::forget_account, messages::open_message,
-            local_ai::local_ai_status, local_ai::local_ai_open_folder, local_ai::local_ai_choose_folder, local_ai::local_ai_default_folder, local_ai::local_ai_set_model, local_ai::local_ai_get_model, local_ai::local_ai_unload, local_ai::local_chat, local_ai::local_chat_tools, local_ai::local_chat_stop, local_ai::local_transcribe, local_ai::local_transcribe_stop,
+            local_ai::local_ai_status, local_ai::local_ai_open_folder, local_ai::local_ai_choose_folder, local_ai::local_ai_default_folder, local_ai::local_ai_set_model, local_ai::local_ai_get_model, local_ai::local_ai_whisper_get, local_ai::local_ai_unload, local_ai::local_chat, local_ai::local_chat_tools, local_ai::local_chat_stop, local_ai::local_transcribe, local_ai::local_transcribe_stop,
             updates::update_check, updates::update_install,
             phone::phone_user, phone::phone_unlock, phone::phone_lock, phone::phone_sign_out])
         .run(tauri::generate_context!())
