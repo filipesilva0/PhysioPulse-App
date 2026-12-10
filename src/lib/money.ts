@@ -7,7 +7,7 @@ export type ExpenseMethod = "cash" | "mbway" | "transfer" | "card" | "debit";
 
 export interface Product {
   id: string; code: string; kind: "visit" | "pack" | "monthly"; visit_kind: "session" | "assessment" | "home" | "class" | null;
-  applies_to: "session" | "class"; name_pt: string; name_en: string; price_cents: number; sessions: number | null; valid_months: number | null;
+  applies_to: "session" | "class" | "home"; name_pt: string; name_en: string; price_cents: number; sessions: number | null; valid_months: number | null;
   shareable: boolean; instalments: number; includes_assessment: boolean; active: boolean; sort: number;
   /** Exempt from VAT (art. 9.º, n.º 1 CIVA): therapeutic physiotherapy. Fitness-style classes aren't (23 %). */
   vat_exempt: boolean;
@@ -16,14 +16,31 @@ export interface Product {
 }
 
 export interface Plan {
-  id: string; patient_id: string; patient_name: string; product_id: string | null; kind: "pack" | "monthly"; applies_to: "session" | "class";
+  id: string; patient_id: string; patient_name: string; product_id: string | null;
+  /** `per_visit` ("Por sessão", 10 Dec 2026): `price_cents` for each visit of `applies_to`. */
+  kind: "pack" | "monthly" | "per_visit"; applies_to: Applies;
   name_pt: string; name_en: string; price_cents: number; sessions: number | null; instalments: number; shareable: boolean;
   shared_with: string | null; shared_with_name: string | null; starts_on: string; expires_on: string | null;
   status: "active" | "paused" | "ended" | "cancelled"; ended_on: string | null; note: string;
   used: number; used_month: number; remaining: number | null; paid_cents: number;
   /** Package sessions used before it was added to the app (part of `used`). */
   prior_used: number;
+  /** What the owner forgave of a package's price ("Perdoar o resto"). */
+  waived_cents: number;
+  /** Monthly plan: first-of-month days not charged. */
+  skipped_months: string[];
 }
+
+export type Applies = "session" | "class" | "home" | "assessment" | "all";
+/** Which visits a plan or price is for, in words: "domicílios", "todas as marcações"… */
+export const APPLIES: [Applies, T2, T2][] = [
+  ["all", ["Todas as marcações", "Every visit"], ["todas as marcações", "every visit"]],
+  ["session", ["Sessões na clínica", "Clinic sessions"], ["sessões", "sessions"]],
+  ["home", ["Domicílios", "Home visits"], ["domicílios", "home visits"]],
+  ["assessment", ["Avaliações", "Assessments"], ["avaliações", "assessments"]],
+  ["class", ["Aulas de grupo", "Group classes"], ["aulas", "classes"]],
+];
+export const appliesLabel = (a: string, lang: Lang, lower = false) => { const x = APPLIES.find((v) => v[0] === a); return x ? pick(lower ? x[2] : x[1], lang) : a; };
 
 export interface Payment {
   id: string; number: number; received_on: string; patient_id: string | null; patient_name: string | null; patient_number: number | null;
@@ -40,6 +57,8 @@ export interface Owed {
   name_pt: string | null; name_en: string | null; price_cents: number; due_cents: number;
   /** Owed by an institution for one of its children's visits: `patient_*` is the institution, this is the child. */
   child_id?: string | null; child_name?: string | null;
+  /** Whose visit it was (the attendee of a class). */
+  visit_patient_id?: string;
 }
 
 export interface PatientMoney {
@@ -125,7 +144,9 @@ export const CATEGORIES: [string, T2][] = [
 ];
 export const categoryLabel = (c: string, lang: Lang) => { const x = CATEGORIES.find((v) => v[0] === c); return x ? pick(x[1], lang) : c; };
 
-export const planName = (p: { name_pt: string | null; name_en: string | null }, lang: Lang) => (lang === "pt" ? p.name_pt : p.name_en) ?? "";
+export const planName = (p: { name_pt: string | null; name_en: string | null; kind?: string; applies_to?: string }, lang: Lang) =>
+  p.kind === "per_visit" ? `${lang === "pt" ? "Por sessão" : "Per session"}${p.applies_to && p.applies_to !== "all" ? ` (${appliesLabel(p.applies_to, lang, true)})` : ""}`
+    : (lang === "pt" ? p.name_pt : p.name_en) ?? "";
 export const productName = (p: Product, lang: Lang) => (lang === "pt" ? p.name_pt : p.name_en);
 
 const VISIT: Record<string, T2> = { session: ["Sessão", "Session"], assessment: ["Avaliação inicial", "First assessment"], home: ["Domicílio", "Home visit"], class: ["Aula de grupo", "Group class"] };

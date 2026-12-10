@@ -6,8 +6,8 @@ import { useApp, eur, type AppCtx, type CtxItem } from "../lib/ctx";
 import { api, download, isErr, viewFile } from "../lib/api";
 import { fmtDate, fromYmd, useApi, ymd } from "../lib/data";
 import {
-  c2e, centsField, parseEuros, pctBp, employerSs, owedLabel, owedKey, planName, productName, fileToBase64, METHODS, EXPENSE_METHODS, CATEGORIES,
-  type Expense, type Plan, type Method, type Owed, type Payment, type PatientMoney, type Product, type SalaryRow, type ExpenseMethod,
+  c2e, centsField, parseEuros, pctBp, employerSs, owedLabel, owedKey, planName, productName, fileToBase64, METHODS, EXPENSE_METHODS, CATEGORIES, APPLIES, appliesLabel,
+  type Applies, type Expense, type Plan, type Method, type Owed, type Payment, type PatientMoney, type Product, type SalaryRow, type ExpenseMethod,
 } from "../lib/money";
 import { Field, Sheet, DateInput } from "./ui";
 import { PatientPicker } from "./PatientPicker";
@@ -165,31 +165,52 @@ export function RecordPayment({ patientId, appointmentId }: { patientId?: string
 
 /** The price list's packages and plans as one pop-up, grouped like the price list (packages, monthly plans, classes).
  *  `none` adds a first choice for "no plan" (each session paid on its own). */
-export function PlanSelect({ value, onChange, products, none, exclude, id, label, prices }: {
+export function PlanSelect({ value, onChange, products, none, exclude, id, label, perVisit = true }: {
   value: string; onChange: (id: string) => void; products: Product[] | undefined; none?: string; exclude?: string | null; id?: string; label?: string;
-  /** Also offer the price list's other per-visit prices (value `price:<id>`): someone paying visit by visit at a special price. */
-  prices?: boolean;
+  /** Offer "Por sessão" (value `per_visit`): a price of their own for each visit (10 Dec 2026). */
+  perVisit?: boolean;
 }) {
   const { L, lang } = useApp();
   const sellable = (products ?? []).filter((p) => p.kind !== "visit" && p.active && p.id !== exclude);
-  const visitOther = prices ? (products ?? []).filter((p) => p.kind === "visit" && p.active && !p.is_default) : [];
   const groups: [string, Product[]][] = [
-    [L("Sessão a sessão, outro preço", "Visit by visit, another price"), visitOther],
     [L("Pacotes de sessões", "Session packages"), sellable.filter((p) => p.kind === "pack" && p.applies_to === "session")],
-    [L("Planos mensais", "Monthly plans"), sellable.filter((p) => p.kind === "monthly" && p.applies_to === "session")],
+    [L("Pacotes de domicílios", "Home visit packages"), sellable.filter((p) => p.kind === "pack" && p.applies_to === "home")],
+    [L("Planos mensais", "Monthly plans"), sellable.filter((p) => p.kind === "monthly" && p.applies_to !== "class")],
     [L("Aulas de grupo", "Group classes"), sellable.filter((p) => p.applies_to === "class")],
   ];
   return (
     <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} disabled={!products}>
       {none ? <option value="">{none}</option> : <option value="" disabled>{L("Escolha…", "Choose…")}</option>}
+      {perVisit && <option value="per_visit">{L("Por sessão, com um preço próprio…", "Per session, at a price of their own…")}</option>}
       {groups.filter(([, list]) => list.length).map(([g, list]) => (
         <optgroup key={g} label={g}>
-          {list.map((p) => <option key={p.id} value={p.kind === "visit" ? `price:${p.id}` : p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}{p.kind === "monthly" ? L("/mês", "/month") : ""}</option>)}
+          {list.map((p) => <option key={p.id} value={p.id}>{productName(p, lang)} — {eur(c2e(p.price_cents), lang)}{p.kind === "monthly" ? L("/mês", "/month") : ""}</option>)}
         </optgroup>
       ))}
     </select>
   );
 }
+
+/** "Por sessão": the price of each visit and which visits it's for (owner, 10 Dec 2026: "30€ a session, not monthly, not one time"). */
+export function PerVisitFields({ price, onPrice, applies, onApplies }: { price: string; onPrice: (v: string) => void; applies: Applies; onApplies: (a: Applies) => void }) {
+  const { L } = useApp();
+  return (
+    <div className="grid2">
+      <Field label={L("Preço de cada sessão (€)", "Price of each session (€)")}><Money value={price} onChange={onPrice} label={L("Preço de cada sessão", "Price of each session")} /></Field>
+      <Field label={L("Para", "For")}>
+        <select className="input" value={applies} onChange={(e) => onApplies(e.target.value as Applies)}>
+          {APPLIES.map(([k, t]) => <option key={k} value={k}>{L(t[0], t[1])}</option>)}
+        </select>
+      </Field>
+    </div>
+  );
+}
+
+/** The sentence under a per-session choice. */
+export const perVisitHint = (L: (pt: string, en: string) => string, lang: "pt" | "en", cents: number | null, applies: Applies) =>
+  cents === null ? L("Escreva o preço, por exemplo 30.", "Type the price, for example 30.")
+    : L(`Cada ${applies === "all" ? "marcação" : appliesLabel(applies, "pt", true).replace(/s$/, "").replace(/õe$/, "ão")} realizada fica a ${eur(c2e(cents), lang)}, até mudar. As que já estão por pagar também passam a este preço.`,
+        `Each ${applies === "all" ? "visit" : appliesLabel(applies, "en", true).replace(/es$/, "").replace(/s$/, "")} done costs ${eur(c2e(cents), lang)}, until you change it. Visits already waiting to be paid take this price too.`);
 
 /** "A próxima sessão é a n.º [1] de 10": for a package that was already started before it was added to the app. */
 export function NextSessionField({ value, onChange, total }: { value: string; onChange: (v: string) => void; total: number }) {
